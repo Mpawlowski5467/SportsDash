@@ -92,10 +92,12 @@ def coerce_int(value: Any) -> int | None:
 _client: httpx.AsyncClient | None = None
 
 # Serialize requests and space them: one in flight at a time, with a gap
-# between starts (~3 req/s worst case) — the politest scheme any caller
-# previously used, now applied to all of them.
+# between starts.  TheSportsDB's documentation caps free keys at 30 requests
+# per minute (over it they 429 and stay shut for a minute), so 2s apart is
+# exactly the published budget — the old 0.34s (~3 req/s) let a long stadium
+# sweep run straight into that wall.
 _gate = asyncio.Lock()
-_MIN_SPACING_SECONDS = 0.34
+_MIN_SPACING_SECONDS = 2.0
 _next_allowed: float = 0.0  # event-loop clock timestamp
 
 
