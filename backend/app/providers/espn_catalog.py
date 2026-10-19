@@ -536,9 +536,10 @@ CATALOG: tuple[CatalogLeague, ...] = (
     ),
     # --- Volleyball: served by TheSportsDB (the second provider) ---
     # provider_key is the TheSportsDB league id, verified live via
-    # search_all_leagues.php?s=Volleyball (free key "3").  These are the
-    # European competitions the free tier actually lists; the teams fetch is
-    # delegated to tsdb_catalog and tolerates the free tier's sparse data.
+    # search_all_leagues.php?s=Volleyball (on free key "3", retired October
+    # 2026; the app now uses key "123").  The teams fetch is delegated to
+    # tsdb_catalog, which tolerates the free tier's sparse data and drops the
+    # substituted non-volleyball teams key "123" can return.
     CatalogLeague(
         id="cev-euro-men",
         name="CEV European Championship (Men)",

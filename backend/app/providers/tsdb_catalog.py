@@ -11,11 +11,14 @@ and successful results are cached in-process for an hour.  Deliberately
 independent of :class:`app.providers.thesportsdb.TheSportsDbProvider`: a
 catalog teams-fetch shares no client or lifecycle with the live provider.
 
-Honest data limits: TheSportsDB's free tier (key ``"3"``) is sparse and
-rate-limited — ``lookup_all_teams.php`` for these volleyball leagues may
-return few teams, a placeholder set, or none.  Parsing is defensive so the
-wizard never crashes regardless of what the upstream returns; an empty
-result is simply an empty picker.
+Honest data limits: TheSportsDB's free tier (key ``"123"`` since key
+``"3"`` was retired in October 2026) is sparse and rate-limited —
+``lookup_all_teams.php`` for these volleyball leagues may return few teams,
+none, or a substituted sample league (key 123 answers the CEV championship
+with English League One soccer clubs).  Parsing is defensive so the wizard
+never crashes regardless of what the upstream returns, and rows that name a
+different sport or league are dropped; an empty result is simply an empty
+picker.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from app.models.domain import Sport
 from app.providers.espn_catalog import CatalogTeam, EspnCatalogError
 from app.providers.http_util import TransientProviderError
 from app.services import tsdb_client
@@ -41,6 +45,14 @@ _CACHE_TTL_SECONDS = 3600.0
 # TheSportsDB colors are already "#"-prefixed hex ("#1d59af") — accept those;
 # tolerate a bare-hex form too, defensively.
 _HEX_RE = re.compile(r"#?(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
+
+
+# TheSportsDB ``strSport`` for each catalog sport served from here.  A sport
+# missing from this map skips the sport check (the league check still runs).
+_TSDB_SPORT_NAMES: dict[Sport, str] = {Sport.VOLLEYBALL: "Volleyball"}
+
+# A team row lists up to seven competitions: ``idLeague``, ``idLeague2``…
+_LEAGUE_ID_KEYS = ("idLeague", *(f"idLeague{n}" for n in range(2, 8)))
 
 
 # league id -> (monotonic fetch time, teams).  Process-local, mirrors the
@@ -98,19 +110,53 @@ def _parse_team_entry(entry: Any) -> CatalogTeam | None:
         return None
 
 
-def _parse_teams_payload(data: Any) -> list[CatalogTeam]:
+def _text(entry: dict[str, Any], key: str) -> str:
+    value = entry.get(key)
+    return str(value).strip() if value is not None else ""
+
+
+def _belongs_to_league(entry: Any, league: CatalogLeague) -> bool:
+    """False for a row that names another sport or another league.
+
+    The free tier can answer ``lookup_all_teams.php`` with a substituted
+    sample league (soccer clubs for a volleyball id), so a row is kept only
+    when its ``strSport`` (if set) is the league's sport and its league ids
+    (if any are set) include the requested one.  Rows without those fields
+    pass through to the normal entry parsing.
+    """
+    if not isinstance(entry, dict):
+        return True  # malformed; _parse_team_entry skips it with a warning
+    expected_sport = _TSDB_SPORT_NAMES.get(league.sport)
+    sport = _text(entry, "strSport")
+    if expected_sport and sport and sport.casefold() != expected_sport.casefold():
+        return False
+    league_ids = {_text(entry, key) for key in _LEAGUE_ID_KEYS} - {""}
+    return not league_ids or league.provider_key in league_ids
+
+
+def _parse_teams_payload(data: Any, league: CatalogLeague) -> list[CatalogTeam]:
     """Extract ``teams[]`` defensively (TheSportsDB returns ``{"teams": null}``
-    for a league with no teams)."""
+    for a league with no teams), dropping rows from another sport/league."""
     entries: list[Any] = []
     if isinstance(data, dict):
         raw = data.get("teams")
         if isinstance(raw, list):
             entries = raw
     teams: list[CatalogTeam] = []
+    dropped = 0
     for entry in entries:
+        if not _belongs_to_league(entry, league):
+            dropped += 1
+            continue
         team = _parse_team_entry(entry)
         if team is not None:
             teams.append(team)
+    if dropped:
+        logger.warning(
+            "Dropped %d TheSportsDB catalog teams from another sport/league for league %s",
+            dropped,
+            league.id,
+        )
     return teams
 
 
@@ -134,7 +180,9 @@ async def get_tsdb_league_teams(league: CatalogLeague) -> list[CatalogTeam]:
     name = ``strTeam``, abbreviation from ``strTeamShort``, logo from
     ``strBadge``/``strTeamBadge``, color from ``strColour1``).  Raises
     :class:`EspnCatalogError` on HTTP/decoding failure so the route maps it to
-    a 502.  An empty/placeholder upstream simply yields an empty picker.
+    a 502.  Rows naming another sport or league (the free tier's substituted
+    sample data) are dropped, so an empty/placeholder upstream simply yields
+    an empty picker.
     """
     cached = _cache.get(league.id)
     now = time.monotonic()
@@ -146,7 +194,7 @@ async def get_tsdb_league_teams(league: CatalogLeague) -> list[CatalogTeam]:
         {"id": league.provider_key},
         league.id,
     )
-    teams = _parse_teams_payload(data)
+    teams = _parse_teams_payload(data, league)
 
     if teams:
         _cache[league.id] = (now, teams)
