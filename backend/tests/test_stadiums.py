@@ -401,3 +401,86 @@ def test_is_area_only_venue_spots_a_venue_that_is_just_its_location() -> None:
     )
     assert stadiums.is_area_only_venue("Cinder Arena", None) is False
     assert stadiums.is_area_only_venue(None, "Elmshire, Wessex") is False
+
+
+# The free key "123" caps searchteams.php at ONE result, so an ambiguous name
+# can come back as only another sport's club.  That must be a miss, not a pin.
+_GIANTS_BASEBALL = {
+    "strTeam": "Cinder Giants",
+    "strSport": "Baseball",
+    "strStadium": "Ember Park",
+    "strLocation": "Elmshire, Wessex",
+    "idVenue": "77",
+    "strDescriptionEN": "A baseball club.",
+    "intFormedYear": "1883",
+}
+
+
+def _search_only(teams: list[dict] | None, paths: list[str]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if "searchteams.php" in request.url.path:
+            return httpx.Response(200, json={"teams": teams})
+        return httpx.Response(200, json={"venues": None})
+
+    return handler
+
+
+async def test_lookup_stadium_rejects_a_lone_result_of_another_sport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths: list[str] = []
+    install_tsdb_handler(monkeypatch, _search_only([_GIANTS_BASEBALL], paths))
+
+    assert await stadiums.lookup_stadium("Cinder Giants", sport="football") is None
+    # A definitive miss: settled and cached, so the next pass doesn't re-ask.
+    assert stadiums.lookup_settled("Cinder Giants", sport="football") is True
+    assert await stadiums.lookup_stadium("Cinder Giants", sport="football") is None
+    # One search and no venue lookup for the wrong club's stadium.
+    assert len(paths) == 1 and "searchteams.php" in paths[0]
+
+
+async def test_lookup_team_info_rejects_a_lone_result_of_another_sport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths: list[str] = []
+    install_tsdb_handler(monkeypatch, _search_only([_GIANTS_BASEBALL], paths))
+
+    assert await stadiums.lookup_team_info("Cinder Giants", sport="football") is None
+    assert len(paths) == 1
+
+
+async def test_lookup_stadium_still_takes_the_matching_sport_from_several(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    football = {
+        **_GIANTS_BASEBALL,
+        "strSport": "american football",  # case drift is still the same sport
+        "strStadium": "Cinder Field",
+        "idVenue": "0",
+    }
+    install_tsdb_handler(monkeypatch, _search_only([_GIANTS_BASEBALL, football], []))
+
+    location = await stadiums.lookup_stadium("Cinder Giants", sport="football")
+    assert location is not None
+    assert location.venue == "Cinder Field, Elmshire, Wessex"
+
+
+@pytest.mark.parametrize(
+    ("team", "sport"),
+    [
+        # A hit that names no sport isn't a mismatch.
+        ({**_GIANTS_BASEBALL, "strSport": None}, "football"),
+        # No sport, or one TheSportsDB has no label for, filters nothing.
+        (_GIANTS_BASEBALL, None),
+        (_GIANTS_BASEBALL, "racing"),
+    ],
+)
+async def test_lookup_stadium_only_rejects_a_known_sport_mismatch(
+    monkeypatch: pytest.MonkeyPatch, team: dict, sport: str | None
+) -> None:
+    install_tsdb_handler(monkeypatch, _search_only([team], []))
+
+    location = await stadiums.lookup_stadium("Cinder Giants", sport=sport)
+    assert location is not None
+    assert location.venue == "Ember Park, Elmshire, Wessex"
