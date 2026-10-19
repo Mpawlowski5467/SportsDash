@@ -29,7 +29,10 @@ from app.providers.http_util import get_with_retry
 
 logger = logging.getLogger(__name__)
 
-TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/3/"
+# "123" is the free key TheSportsDB publishes (thesportsdb.com/documentation).
+# The old "3" key was permanently disabled by 2026-10-19: every request on it
+# now 403s with a plain-text notice naming "123" as the replacement.
+TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/123/"
 HEADERS = {"User-Agent": "SportsDash/1.0 (self-hosted)"}
 TIMEOUT = httpx.Timeout(15.0)
 
