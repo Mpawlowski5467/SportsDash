@@ -10,6 +10,9 @@
 // is logged and skipped, not fatal, so a sparse view never clobbers a good
 // existing PNG.
 //
+// Only what has been redrawn in the Box Score look is shot. The Map, the
+// team profile and the setup wizard get their shots back when they are.
+//
 // What a shot shows depends on what is followed and on the date, so the
 // choices are environment variables rather than edits to this file. Pick
 // leagues that have data today: a mid-season table looks far better than a
@@ -21,10 +24,6 @@
 //   SD_LEADERS_LEAGUE    League picker option           (NHL)
 //   SD_BRACKET_LEAGUE    League picker option           (MLB)
 //   SD_RESULTS_TEAM      Results team picker option     (unset = the default)
-//   SD_MAP_TEAM          team whose stadium the close-up flies to
-//                                                       (unset = the first pin)
-//   SD_MAP_DRAG          "dx,dy" pixels to drag the map before the wide shot,
-//                        when the default view misses the pins   (unset)
 //   SD_TEAM_COLOURS      followed team id for the Team colours tile
 //                                                       (unset = the app's pick)
 //   SD_TIMEZONE          browser time zone              (the machine's)
@@ -187,41 +186,6 @@ await safely("news", async () => {
   await shoot(page, "news");
 });
 
-// Map — every followed team's ground, then one of them up close. MapLibre
-// needs a moment to fetch tiles and settle after each move. Map imagery is
-// the one thing here PNG compresses badly, so these two are shot at 1x.
-await safely("map", async () => {
-  await page.setViewportSize({ width: WIDTH, height: 810 });
-  await tab(page, "Map");
-  await page.locator(".maplibregl-canvas").first().waitFor({ timeout: 20000 });
-  await settle(page, 5000);
-  await page.getByRole("button", { name: "Stadiums", exact: true }).first().click();
-  await settle(page, 5000);
-  if (env.SD_MAP_DRAG) {
-    const [dx, dy] = env.SD_MAP_DRAG.split(",").map(Number);
-    // In strokes that stay inside the map: one long drag would run off it.
-    const strokes = Math.max(1, Math.ceil(Math.abs(dx) / 800));
-    for (let i = 0; i < strokes; i++) {
-      const from = dx > 0 ? 500 : 1300;
-      await page.mouse.move(from, 520);
-      await page.mouse.down();
-      await page.mouse.move(from + dx / strokes, 520 + dy / strokes, { steps: 16 });
-      await page.mouse.up();
-      await sleep(900);
-    }
-    await settle(page, 6000);
-  }
-  await shoot(page, "map", { scale: "css" });
-});
-await safely("map-stadium", async () => {
-  const pin = env.SD_MAP_TEAM
-    ? page.locator(`button.sd-map-pin[aria-label^="${env.SD_MAP_TEAM}"]`).first()
-    : page.locator("button.sd-map-pin").first();
-  await pin.click({ timeout: 8000 });
-  await sleep(9000); // the fly-in, then the 3D buildings
-  await settle(page, 5000);
-  await shoot(page, "map-stadium", { scale: "css" });
-});
 await page.context().close();
 
 // Themes — Today in the three bases and with a team's colours, as one image.
