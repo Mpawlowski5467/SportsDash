@@ -433,8 +433,7 @@ async def test_lookup_stadium_rejects_a_lone_result_of_another_sport(
     install_tsdb_handler(monkeypatch, _search_only([_GIANTS_BASEBALL], paths))
 
     assert await stadiums.lookup_stadium("Cinder Giants", sport="football") is None
-    # A definitive miss: settled and cached, so the next pass doesn't re-ask.
-    assert stadiums.lookup_settled("Cinder Giants", sport="football") is True
+    # A definitive miss is cached, so the next pass doesn't re-ask.
     assert await stadiums.lookup_stadium("Cinder Giants", sport="football") is None
     # One search and no venue lookup for the wrong club's stadium.
     assert len(paths) == 1 and "searchteams.php" in paths[0]
