@@ -130,10 +130,13 @@ for a live sighting.
   repository rather than a release asset, and
   `docs/trailer-overlays/` and `docs/trailer-poster.svg`, parts of the
   old trailer that nothing referenced, are gone.
-  Known gaps: the two Map screenshots and the trailer's Map scene show
-  the Map before its redraw, and the team profile and wizard screenshots
-  were dropped rather than shown in the old layout. Only the rendered
-  trailer is in the repository; its composition and stills are not.
+  The two Map screenshots were taken out again the same night: they
+  were the only pictures of the old layout left in the README, and it
+  read as two apps.
+  Known gaps: the README has no screenshot of the Map, the team profile
+  or the setup wizard, none of which is redrawn yet, and the trailer's
+  Map scene still shows the Map as it was. Only the rendered trailer is
+  in the repository; its composition and stills are not.
 - **A display left running stays current** (2026-10-11) — most views
   fetched their data once and never again, so a wall display, a pinned tab
   or the desktop app went on showing the standings, calendar, results,
@@ -587,12 +590,15 @@ seven tabs. What is left, in the order it is planned:
   a pale one: a box score on a game in progress, a golf and a race
   leaderboard, a team profile with its roster, the wizard from countries
   through review, the boot splash, the kiosk idle clock.
-- **The pictures of them** — the README's two Map screenshots and the
-  trailer's Map scene are of the old Map, and the team profile and the
-  wizard have no screenshot until they are redrawn.
-  *Verify:* add the two missing shots to
-  `frontend/scripts/capture-screenshots.mjs`, run it, and read the README
-  top to bottom: no image shows a surface in the old layout.
+- **The pictures of them** — the README shows nothing of the Map, the
+  team profile or the setup wizard, because a screenshot of the old
+  layout beside the new one read as two apps; the trailer's Map scene is
+  the one place the old Map is still on show.
+  *Verify:* add the shots to `frontend/scripts/capture-screenshots.mjs`
+  (the Map's two were in it for a few hours on 2026-10-11 and are in
+  its history at `64eb382`),
+  run it, re-shoot the trailer's Map scene, and read the README top to
+  bottom: every tab has a picture and none shows the old layout.
 
 ## 🎯 Near-term — distribution & packaging
 

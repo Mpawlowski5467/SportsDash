@@ -42,8 +42,6 @@ seconds in 1080p with sound.*
 | ![Calendar — a week of games in day columns, with a golf tournament and a race weekend as bars](docs/screenshots/calendar.png) | ![Results — one team's season record, form, streak and scoring, then its games by month](docs/screenshots/results.png) |
 | **Stat leaders** | **News** |
 | ![Leaders — a league's points leaders](docs/screenshots/leaders.png) | ![News — the top story and the headlines under it](docs/screenshots/news.png) |
-| **Map** | **A stadium up close** |
-| ![Map — a pin for every followed team's stadium](docs/screenshots/map.png) | ![Map — one arena among 3D buildings, with its team panel](docs/screenshots/map-stadium.png) |
 
 ![Bracket — playoff series, round by round](docs/screenshots/bracket.png)
 
