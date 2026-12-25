@@ -1,6 +1,6 @@
 """TheSportsDB provider adapter (volleyball — the app's second provider).
 
-Maps TheSportsDB's free-tier (API key ``"3"``) JSON payloads into the
+Maps TheSportsDB's free-tier (API key ``"123"``) JSON payloads into the
 normalized domain models.  Like :mod:`app.providers.espn`, every parser is
 a pure function over already-fetched JSON so the normalization logic is
 unit-testable without any network I/O; the async protocol methods only

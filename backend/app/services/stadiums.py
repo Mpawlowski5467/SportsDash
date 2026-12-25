@@ -9,7 +9,7 @@ free-text location, seating capacity, the year opened, a stadium photo,
 and — when the matched team has a venue record — coordinates parsed from
 the venue's DMS map reference.
 
-Two endpoints are used, both on the public ``"3"`` test key:
+Two endpoints are used, both on the public ``"123"`` test key:
 
 * ``searchteams.php?t={name}`` — the stadium NAME (``strStadium``), a
   free-text ``strLocation``, ``intStadiumCapacity`` and an ``idVenue``;
