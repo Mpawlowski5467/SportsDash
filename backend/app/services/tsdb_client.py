@@ -30,7 +30,10 @@ from app.providers.http_util import get_with_retry
 
 logger = logging.getLogger(__name__)
 
-TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/3/"
+# "123" is the free key TheSportsDB publishes (thesportsdb.com/documentation).
+# The old "3" key was permanently disabled by 2026-10-19: every request on it
+# now 403s with a plain-text notice naming "123" as the replacement.
+TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/123/"
 HEADERS = useragent.headers("self-hosted")
 TIMEOUT = httpx.Timeout(15.0)
 
@@ -90,10 +93,12 @@ def coerce_int(value: Any) -> int | None:
 _client: httpx.AsyncClient | None = None
 
 # Serialize requests and space them: one in flight at a time, with a gap
-# between starts (~3 req/s worst case) — the politest scheme any caller
-# previously used, now applied to all of them.
+# between starts.  TheSportsDB's documentation caps free keys at 30 requests
+# per minute (over it they 429 and stay shut for a minute), so 2s apart is
+# exactly the published budget — the old 0.34s (~3 req/s) let a long stadium
+# sweep run straight into that wall.
 _gate = asyncio.Lock()
-_MIN_SPACING_SECONDS = 0.34
+_MIN_SPACING_SECONDS = 2.0
 _next_allowed: float = 0.0  # event-loop clock timestamp
 
 

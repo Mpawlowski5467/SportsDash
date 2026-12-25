@@ -9,7 +9,7 @@ free-text location, seating capacity, the year opened, a stadium photo,
 and — when the matched team has a venue record — coordinates parsed from
 the venue's DMS map reference.
 
-Two endpoints are used, both on the public ``"3"`` test key:
+Two endpoints are used, both on the public ``"123"`` test key:
 
 * ``searchteams.php?t={name}`` — the stadium NAME (``strStadium``), a
   free-text ``strLocation``, ``intStadiumCapacity`` and an ``idVenue``;
@@ -79,9 +79,9 @@ def _cache_key(name: str, sport: str | None) -> str:
 async def lookup_stadium(team_name: str, *, sport: str | None = None) -> TeamLocation | None:
     """Resolve a team's home stadium (+ facts) by name; ``None`` on miss.
 
-    Searches TheSportsDB for ``team_name``, prefers the best match for
-    ``sport`` (when given), and enriches it with the venue record's photo
-    and coordinates.  Cached per ``(name, sport)`` and never raises: any
+    Searches TheSportsDB for ``team_name``, rejects a club of another
+    ``sport`` (when given) as a miss, and enriches the best match with the
+    venue record's photo and coordinates.  Cached per ``(name, sport)`` and never raises: any
     failure is logged and returns ``None``.  Returns a partial
     :class:`TeamLocation` (e.g. venue + capacity, no coords) when only some
     facts are available — the caller geocodes a coord-less venue.
@@ -194,9 +194,19 @@ async def _search_team(name: str, sport: str | None) -> tuple[bool, dict | None]
     candidates = [team for team in teams if isinstance(team, dict)]
     label = _SPORT_LABEL.get((sport or "").casefold())
     if label is not None:
-        sport_matches = [team for team in candidates if _clean(team.get("strSport")) == label]
-        if sport_matches:
-            candidates = sport_matches
+        # A club of another sport is a miss, never a fallback: the free key
+        # returns ONE search result, so an ambiguous name (Rangers, Giants)
+        # can hand back only the wrong sport's club — and its stadium.  A
+        # hit with no sport at all isn't a mismatch, so it can still serve.
+        folded_label = label.casefold()
+        sport_matches = [
+            team
+            for team in candidates
+            if (_clean(team.get("strSport")) or "").casefold() == folded_label
+        ]
+        candidates = sport_matches or [
+            team for team in candidates if not _clean(team.get("strSport"))
+        ]
 
     return True, _best_match(candidates, name)
 
