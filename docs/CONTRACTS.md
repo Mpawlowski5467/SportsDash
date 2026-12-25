@@ -952,7 +952,7 @@ already — currently only player/fighter/team; ADD golf→"golfer".)
 
 ## Phase 6: volleyball (second provider — TheSportsDB)
 
-HONEST DATA LIMITS (verified): TheSportsDB free tier (key "3") has only
+HONEST DATA LIMITS (verified): TheSportsDB free tier (then key "3"; "123" since 2026-10) has only
 ~5 European volleyball competitions (CEV Men's/Women's European
 Championship, European Volleyball League, CEV Challenge Cup) — NO
 PlusLiga, NO VNL, NO SuperLega — with sparse, mostly finals-only
@@ -969,7 +969,7 @@ exposes `register_provider`; build providers there.
 
 ### New provider `app/providers/thesportsdb.py` (provider owner)
 `class TheSportsDbProvider`, `provider_id = "thesportsdb"`, implementing
-the full SportsProvider protocol against `https://www.thesportsdb.com/api/v1/json/3/`.
+the full SportsProvider protocol against `https://www.thesportsdb.com/api/v1/json/123/` (the published free key; the old "3" key was disabled in 2026-10).
 Pure parser functions over fetched JSON (like the ESPN adapter), lazy httpx
 client, `close()`. `League.provider_key` is the TheSportsDB league id;
 `Team.provider_key` the TheSportsDB team id.

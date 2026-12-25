@@ -2060,6 +2060,87 @@ async def test_tsdb_catalog_empty_payload_is_empty_picker(
     assert teams == []
 
 
+def _soccer_row(team_id: str, name: str) -> dict[str, object]:
+    """A substituted sample-league row (key 123 answers 5613 with soccer)."""
+    return {
+        "idTeam": team_id,
+        "strTeam": name,
+        "strSport": "Soccer",
+        "idLeague": "4396",
+    }
+
+
+async def test_tsdb_catalog_drops_other_sport_and_league_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only rows for the requested volleyball league reach the picker."""
+
+    async def fake_fetch(url: str, params: dict[str, str], league_id: str) -> object:
+        return {
+            "teams": [
+                _soccer_row("8001", "Millbrook Rovers"),
+                {
+                    "idTeam": "7001",
+                    "strTeam": "Saltmarsh Spikers",
+                    "strSport": "Volleyball",
+                    "idLeague": "5613",
+                },
+                # Volleyball, but listed under another league entirely.
+                {
+                    "idTeam": "7003",
+                    "strTeam": "Harrowgate Blockers",
+                    "strSport": "Volleyball",
+                    "idLeague": "5614",
+                },
+                # The requested league as a secondary competition counts.
+                {
+                    "idTeam": "7004",
+                    "strTeam": "Quayside Setters",
+                    "strSport": "Volleyball",
+                    "idLeague": "5614",
+                    "idLeague2": "5613",
+                },
+                # No sport/league fields at all: kept (nothing contradicts it).
+                {"idTeam": "7002", "strTeam": "Verdania Volley"},
+                _soccer_row("8002", "Fenwick Athletic"),
+            ]
+        }
+
+    monkeypatch.setattr(tsdb_catalog, "_fetch_json", fake_fetch)
+    league = espn_catalog.get_catalog_league("cev-euro-men")
+    assert league is not None
+
+    teams = await tsdb_catalog.get_tsdb_league_teams(league)
+
+    assert [t.provider_key for t in teams] == ["7001", "7004", "7002"]
+
+
+async def test_tsdb_catalog_all_soccer_payload_is_empty_and_uncached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wholly substituted league yields an empty picker that is re-fetched."""
+    calls = 0
+
+    async def fake_fetch(url: str, params: dict[str, str], league_id: str) -> object:
+        nonlocal calls
+        calls += 1
+        return {
+            "teams": [
+                _soccer_row("8001", "Millbrook Rovers"),
+                _soccer_row("8002", "Fenwick Athletic"),
+            ]
+        }
+
+    monkeypatch.setattr(tsdb_catalog, "_fetch_json", fake_fetch)
+    league = espn_catalog.get_catalog_league("cev-euro-men")
+    assert league is not None
+
+    assert await tsdb_catalog.get_tsdb_league_teams(league) == []
+    assert league.id not in tsdb_catalog._cache
+    assert await tsdb_catalog.get_tsdb_league_teams(league) == []
+    assert calls == 2
+
+
 async def test_setup_leagues_carries_countries(client: AsyncClient) -> None:
     """The wizard's country drill-down, and what sits behind each entry.
 
