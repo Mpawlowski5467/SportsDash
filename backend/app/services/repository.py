@@ -1107,7 +1107,7 @@ async def save_standings(session: AsyncSession, standings: domain.Standings) -> 
     if row is None:
         row = StandingsORM(league_id=standings.league_id)
         session.add(row)
-    row.season = standings.season
+    row.season = _clip(standings.season, 32) or ""
     row.rows = [
         _standing_row_to_dict(
             r if (r.team_id is None or r.team_id in known_ids) else replace(r, team_id=None)

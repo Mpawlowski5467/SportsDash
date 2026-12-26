@@ -1389,6 +1389,25 @@ async def test_save_standings_drops_team_ids_no_longer_followed(
     assert by_name["Bramblewick Foxes"]["team_id"] is None
 
 
+async def test_save_standings_fits_a_long_season_name(seeded: AsyncSession) -> None:
+    """The English Championship's is 35 characters; Postgres refuses more
+    than the column holds, and the league would never get a table."""
+    standings = domain.Standings(
+        league_id=LEAGUE_ID,
+        season="2026-27 Upper Meridian League Championship",
+        rows=(domain.StandingRow(rank=1, team_name="Ashport Comets", wins=9, losses=1),),
+        fetched_at=utcnow(),
+    )
+    await repository.save_standings(seeded, standings)
+    await seeded.flush()
+
+    stored = await repository.get_standings(seeded, LEAGUE_ID)
+    assert stored is not None
+    assert len(stored.season) <= StandingsORM.__table__.c.season.type.length
+    assert stored.season.startswith("2026-27 ")
+    assert len(stored.rows) == 1
+
+
 # ---------------------------------------------------------------------------
 # Replacing the followed set
 # ---------------------------------------------------------------------------
