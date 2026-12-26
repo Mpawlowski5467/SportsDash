@@ -18,6 +18,7 @@ pin that every gate passed happily. A green suite is not a sighting.
 flowchart LR
     shipped["Shipped in 1.4.0<br/>motorsport · player follows<br/>watch links · highlights · metrics"]:::done
     redrawn["Shipped in 1.5.0<br/>Box Score look · all seven tabs<br/>new Map · base + team colour themes"]:::done
+    goals["Shipped in 1.6.0<br/>goals on a match clock<br/>whole-season Golden Boot"]:::done
 
     subgraph redesign["Finish the redesign"]
         surfaces["Box score · team profile<br/>setup wizard · loaders"]
@@ -42,7 +43,8 @@ flowchart LR
     end
 
     shipped --> redrawn
-    redrawn --> surfaces
+    redrawn --> goals
+    goals --> surfaces
     shipped --> race
     shipped --> roster
     race --> signing
@@ -64,6 +66,16 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **Soccer's goals and shootouts** (2026-12-26, 1.6.0) — a box score shows
+  the goals on a strip per team, with the scorers and their minutes under
+  it, and extra time when it was played. The Golden Boot is ESPN's list for
+  the whole season instead of a count of the matches stored since a league
+  was followed, which was 10 of 160 for one Premier League follow. A
+  shootout is "Pens" in the line score, where it was "ET3", and "Penalties"
+  while it is on. League names no leader until a table has a result.
+  Checked on real matches: all 778 goals of 252 matches, the top scorers of
+  two competitions against a count of every goal, and 52 shootouts.
+  Known gap: no shootout has been seen live (see *Loose ends*).
 - **The app is redrawn as a printed scorecard** (2026-10-11) — the look
   called Box Score: sharp corners, heavy ink rules and hairlines where the
   rounded cards were, two typefaces (Barlow and Barlow Condensed,
@@ -106,8 +118,7 @@ for a live sighting.
   followed on 2026-12-26). 21 component files still colour themselves through the legacy
   ramp in `index.css`, which points the old zinc utilities at the new
   tokens: they follow the theme and keep their old layout (see *In
-  progress* below). It is on main and in no release; the version is still
-  1.4.0.
+  progress* below). Released in 1.5.0.
 - **The README, its screenshots and the trailer show the app as it is**
   (2026-10-11) — all three still showed the look before Box Score, and
   the README's prose had drifted further than its pictures: four themes,
@@ -703,6 +714,14 @@ Most are small; the ones that are not say so.
   `notify.py` never raises, so a silently-failing server and a working
   one look identical from the app's side, which is the whole reason this
   needs a device and not a test.
+
+- **A soccer shootout, seen live** — the app calls period 5 "Penalties"
+  and drops the clock (`_normalize_period` in `providers/espn/common.py`).
+  ESPN has period 5 for the finished shootouts, 30 of 30 looked up on
+  2026-12-26, but none has been watched while it was on.
+  *Verify:* open Today during a cup shootout. It should read "Penalties"
+  with no minute, "Pens" in the ticker and on the Calendar card, and the
+  line score should mark the "Pens" column as the one being played.
 
 - **NHL intermission, verified live** — the between-periods mapping in
   `providers/espn/common.py` is a defensive heuristic that has never been
