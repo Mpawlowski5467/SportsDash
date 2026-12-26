@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import AsyncIterator
@@ -1847,6 +1848,10 @@ async def test_daily_refresh_running_stays_true_across_a_restart(
     async def sample_every_loop_turn() -> None:
         while not last_pass_finishing.is_set():
             samples.append(jobs.daily_refresh_running())
+            # Really let go of the GIL: a bare ``sleep(0)`` loop takes it
+            # straight back from the database thread the pass waits on, which
+            # once stretched a quarter of a second past the timeout on CI.
+            time.sleep(0.0001)
             await asyncio.sleep(0)
 
     assert jobs.daily_refresh_running() is False

@@ -17,7 +17,7 @@ pin that every gate passed happily. A green suite is not a sighting.
 ```mermaid
 flowchart LR
     shipped["Shipped in 1.4.0<br/>motorsport · player follows<br/>watch links · highlights · metrics"]:::done
-    redrawn["Not yet released<br/>Box Score look · all seven tabs<br/>base + team colour themes"]:::done
+    redrawn["Shipped in 1.5.0<br/>Box Score look · all seven tabs<br/>new Map · base + team colour themes"]:::done
 
     subgraph redesign["Finish the redesign"]
         surfaces["Box score · team profile<br/>setup wizard · loaders"]
