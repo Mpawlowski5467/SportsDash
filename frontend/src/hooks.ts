@@ -5,6 +5,7 @@
  */
 
 import {
+  keepPreviousData,
   useMutation,
   useQueries,
   useQuery,
@@ -127,6 +128,8 @@ export function useMap(days?: number): UseQueryResult<MapResponse> {
     queryKey: ["map", days ?? null],
     queryFn: () => api.map(days),
     staleTime: 30_000,
+    // A wider window keeps the pins it already has while the rest arrive.
+    placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const data = query.state.data;
       const hasCompetition = data?.teams.some(

@@ -1697,6 +1697,84 @@ changed.
   story's language, and a feed of one athlete's own stories.
 - Pure logic lives in `views/news/model.ts` and is unit-tested there.
 
+### Box Score: the basemap (2026-12-26 — SUPERSEDES the OpenFreeMap "liberty" style)
+
+The Map draws a style of its own, `views/map/atlas.ts`, on the same free,
+keyless OpenFreeMap tiles: a flat atlas zoomed out, roads from z8, 3D
+buildings from z14. What stands on it is the next section.
+
+- Four looks: Light, Dark, High contrast, and Satellite (the same in every
+  theme). The Team palette does not touch the basemap.
+- Looks differ in PAINT only. `paintAtlas` recolours the live map; never call
+  `map.setStyle()`, which drops the travel arcs, the flight's route and the
+  satellite layer. A layer that exists in one look exists in all of them.
+- Satellite clears the atlas's own land-cover and water fills, so the imagery
+  shows at sea too. Names, borders, roads and buildings stay on top.
+- Names clear 4.5:1 on land and on water in every theme, 7:1 in High contrast
+  (`atlas.test.ts`). Light's region grey is one step darker than the mockup's
+  `#5e6875`, which is 4.4:1 over water.
+- There is no `glyphs` URL and no sprite. MapLibre draws the names from the
+  page's own Barlow, so the style hides them until those fonts are in: a
+  letter drawn in a fallback font is kept for the life of the map.
+- Travel arcs are a dashed line in the look's ink, slotted under the names.
+- Tilt follows the zoom. The app's own moves say how they land: framing the
+  pins is flat with north up, a stadium is `STADIUM_CAMERA`. `followTilt`
+  covers zooming by hand, and leaves alone a tilt the person set themselves.
+- The map frames every pin once per mode and per map, once there are pins to
+  frame. Before, that turn was spent while the payload was still loading and
+  the map opened at z4 on the first pin.
+- Fan crowds find roads by layer id: a road line layer's id must match
+  `/road|street|path/i`, and nothing else's may.
+- The tile source supplies the OpenStreetMap / OpenMapTiles credit. Keep the
+  attribution control.
+- The coast has plain (`bevel`) corners. MapLibre can use 65,535 vertices in
+  one run of a line; with rounded corners the Chesapeake Bay tile needs
+  70,475, and part of the shore went missing with a stray line across the
+  bay. It needs 48,622 now. MapLibre still logs "Max vertices per segment"
+  there, because it budgets ten vertices a point; the warning is not a fault.
+
+### Box Score: the Map (2026-12-26 — SUPERSEDES the Map notes of Phases 11, 14, 15 and 27)
+
+Code pins on the atlas, the controls above it, one panel beside it. There is
+no drawer and no `MapTeamPanel` / `MapVenueGamesPanel` any more.
+
+- **A pin** is the home side's colour block and code, with a strip saying
+  when: Live (the spot colour), a time (today, ink), a weekday or a date
+  (plain). A venue where people compete, not clubs, carries the competition's
+  code. In Stadiums mode a team that is not yours is set back and has no
+  colour. A side's colour comes from the same lookup Matchup uses, so clubs
+  you do not follow have theirs too (`useIdentify.ts`).
+- **Pins that would hide one another** share one frame side by side, up to
+  the cap, then become a count. Past 80 pins (`CLUSTER_MIN_MARKERS`)
+  supercluster counts them first. Pins on one spot are never counted: no zoom
+  could open that again.
+- **Callouts** take a side that is free of pins and controls, or are left
+  out. A game in progress keeps its score open; the selected pin always has
+  one. `place.ts` holds that geometry and `pinLayer.ts` the DOM.
+- **A team on the road** has its block, dashed, at its own ground. It moves
+  up to 44px to stay clear of pins, and is left out where it cannot; Team
+  travel still lists it.
+- **The panel** is the list of places while nothing is selected, then the
+  venue or the stadium. Under it, Team travel shows one trip at a time:
+  distance, flight time, time zones, and Follow the flight. With nothing to
+  list the map takes the whole width.
+- **Scores** come from Today's payload where it has the game, so the map and
+  the score line never show one game two ways.
+- **Focus:** a pick on the map leaves the pin focused; a pick from the list
+  moves focus to the panel, and closing it returns focus to that row. Escape
+  closes the panel only while the Map is the tab on screen, and only after
+  any dialog over it.
+- **The camera** frames the pins once per mode. After that only a pick, Fit
+  all, Near me, the tour or a flight moves it. Any move by hand ends a show.
+- Tour my teams is a tour of stadiums: from Upcoming games it switches mode
+  first. Reduced motion: no plane, fans or orbit, and the camera jumps.
+- **Left out because the API does not carry it:** the region named in the
+  mockup's heading ("US West"), a venue's town when no plotted team plays
+  there, short team names, and a second colour for the block's text (it is
+  measured instead).
+- Words and rules are in `views/map/model.ts`, tested in `model.test.ts`;
+  geometry in `place.test.ts`; counts in `clusters.test.ts`.
+
 ### Box Score: shared controls (2026-10-10)
 
 - `components/Select.tsx` is the Box Score listbox everywhere it is used: a
@@ -1879,6 +1957,7 @@ coords are omitted. Include the router.
 - Add `maplibre-gl` (^4) to package.json deps; import its CSS.
 - New "Map" tab in Layout TABS + App view + `src/views/MapView.tsx`.
 - `api.map()` + `useMap()` hook (staleTime long; coords change rarely).
+- (The basemap was superseded on 2026-12-26 by "Box Score: the basemap".)
 - MapView: a MapLibre map using a FREE keyless style — use OpenFreeMap
   (`https://tiles.openfreemap.org/styles/liberty`) which needs no token and
   includes building footprints; enable a 3D `fill-extrusion` buildings
@@ -2206,7 +2285,7 @@ pin move; otherwise it falls back to the existing `StadiumORM` home-stadium
 resolution, so non-host competitions are unchanged. `repository.list_league_games`
 added for the per-team next-match lookup.
 
-### Map side panel (frontend)
+### Map side panel (frontend — superseded by "Box Score: the Map")
 
 `MapView` marker click no longer opens a MapLibre popup (its `closeOnClick`
 swallowed the opening click); it sets React state that drives a new
@@ -2888,19 +2967,20 @@ identical buttons called "Map marker".
   component-test harness): `teamMarkerLabel(team, highlightToday, inTransit)`
   names the club and its ground plus the state its badge encodes ("playing
   today", "traveling to an away game"); `venueMarkerLabel(group,
-  highlightToday)` names the venue and what its number counts ("N upcoming
-  games"); `clusterMarkerLabel(count, hasFollowed, mode)` names a **count and
+  now)` names the venue, who plays there and when ("live now", "today at
+  7:10 PM", "Wed"), then the number of games when there is more than one;
+  `clusterMarkerLabel(count, hasFollowed, mode)` names a **count and
   an action**, not a place — `"12 venues, zoom in"`, with `", including teams
-  you follow"` when the badge wears its amber ring, and the count abbreviated
+  you follow"` when the badge wears its square, and the count abbreviated
   exactly as the badge prints it.
 - A pin's name states its identity plus what its own badge shows; the fuller
   story (next match, scores, the fixture list) stays in the hover label and
   the side panel. An accessible name is announced on every reach, so it has
   to stay short. That is why an individual pin gets no "a team you follow"
-  suffix while a cluster does: the cluster's ring is the only place that
+  suffix while a cluster does: the cluster's square is the only place that
   information exists.
-- The name is written to the marker host **before** `addTo` (MapLibre only
-  defaults a marker that arrives unlabeled) and is signed into the marker's
+- The pin is a `<button>` of ours inside the marker, so it carries the name;
+  the marker host is `role="presentation"`. The name is signed into the pin's
   `sig` (`views/map/reconcile.ts`), so a **kept** marker re-labels when its
   content moves instead of freezing at first paint — the same defect class
   this branch fixed for the hover label and the badge count. `rebindSpec`
@@ -2908,11 +2988,10 @@ identical buttons called "Map marker".
 - Decorative plane and fan markers are `aria-hidden="true"`
   (`views/map/markers.ts`): they are unclickable, but MapLibre would still
   file each one as a nameless button, so a crowd becomes a crowd of buttons.
-- **Still missing, pre-existing:** MapLibre gives markers `role="button"` but
-  never a `tabindex`, so pins are announced and still not keyboard-reachable.
-  Naming them was the scoped defect; a blanket `tabindex="0"` would put 700+
-  tab stops in front of a "follow all" user. Tracked in
-  [ROADMAP.md](../ROADMAP.md) *Loose ends*.
+- **Reachable by keyboard since 2026-12-26:** each pin is a real button, in
+  the tab order, and the list beside the map is the same places as rows. The
+  number of stops does not grow with what you follow, because pins become
+  counts: 153 stadiums open as nine.
 - Sections *Phase 11 → Frontend* and *Phase 14* describe the marker
   rendering and the hover label this sits alongside.
 
@@ -4338,8 +4417,10 @@ September 10 follow-up:
 - `FlightCinematic` owns its intro listener, camera frames, arrival crowd,
   aircraft, route, and cleanup timer. `stop()` releases all of them, including
   an intro cancelled before its first animation frame.
-- Missing basemap sprites use a related existing icon or a neutral place
-  marker. This runs synchronously on `styleimagemissing`, before rendering.
+- (Superseded on 2026-12-26: the basemap has no sprites. See "Box Score: the
+  basemap".) Missing basemap sprites use a related existing icon or a neutral
+  place marker. This runs synchronously on `styleimagemissing`, before
+  rendering.
 - The map renderer has a separate cacheable chunk. The build checks the
   static entry dependency graph and fails if MapLibre enters the initial
   bundle; `onlyExplicitManualChunks` keeps shared bundler helpers outside it.

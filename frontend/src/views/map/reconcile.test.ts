@@ -6,7 +6,7 @@
  * pin. Every "changed" case below fails against that behaviour — it decided
  * nothing at all — while the unchanged case pins the property that made
  * skipping tempting in the first place: an identical payload must still touch
- * nothing, or clustering and the today-pulse animation restart every 30s.
+ * nothing, or every pin is rebuilt every 30s.
  */
 import { describe, expect, it } from "vitest";
 

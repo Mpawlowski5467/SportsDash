@@ -10,8 +10,9 @@
 // is logged and skipped, not fatal, so a sparse view never clobbers a good
 // existing PNG.
 //
-// Only what has been redrawn in the Box Score look is shot. The Map, the
-// team profile and the setup wizard get their shots back when they are.
+// Only what has been redrawn in the Box Score look is shot. The team profile
+// and the setup wizard get their shots back when they are. The Map is redrawn
+// and its shots are still to be added (ROADMAP, "The pictures of them").
 //
 // What a shot shows depends on what is followed and on the date, so the
 // choices are environment variables rather than edits to this file. Pick

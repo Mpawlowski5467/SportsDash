@@ -8,7 +8,8 @@ import type { CameraOrbit } from "./orbit";
 import { warmTilesAlong, warmTilesAround } from "./tilewarm";
 
 type LngLat = [number, number];
-const ARC = "sd-cine-arc";
+/** The flight's own route; MapView repaints it with the basemap. */
+export const FLIGHT_ARC = "sd-cine-arc";
 const DURATION = 12_000;
 const CAMERA_UPDATE_MS = 1000 / 24;
 
@@ -17,6 +18,8 @@ interface Options {
   orbit: CameraOrbit;
   isVisible: () => boolean;
   reducedMotion: () => boolean;
+  /** The ink of the current look. */
+  routeColor: () => string;
   stadiumZoom: number;
   stadiumPitch: number;
 }
@@ -128,21 +131,21 @@ export class FlightCinematic {
     const { map } = this.options;
     if (!map.isStyleLoaded()) return;
     if (route === null) {
-      if (map.getLayer(ARC)) map.removeLayer(ARC);
-      if (map.getSource(ARC)) map.removeSource(ARC);
+      if (map.getLayer(FLIGHT_ARC)) map.removeLayer(FLIGHT_ARC);
+      if (map.getSource(FLIGHT_ARC)) map.removeSource(FLIGHT_ARC);
       return;
     }
     const data: FeatureCollection<LineString> = {
       type: "FeatureCollection",
       features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: route } }],
     };
-    const source = map.getSource(ARC) as maplibregl.GeoJSONSource | undefined;
+    const source = map.getSource(FLIGHT_ARC) as maplibregl.GeoJSONSource | undefined;
     if (source) { source.setData(data); return; }
-    map.addSource(ARC, { type: "geojson", data });
+    map.addSource(FLIGHT_ARC, { type: "geojson", data });
     map.addLayer({
-      id: ARC, type: "line", source: ARC,
+      id: FLIGHT_ARC, type: "line", source: FLIGHT_ARC,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#f59e0b", "line-width": 2.5, "line-opacity": 0.9 },
+      paint: { "line-color": this.options.routeColor(), "line-width": 2.5 },
     });
   }
 }

@@ -6,10 +6,33 @@
 import type { Feature, FeatureCollection, LineString } from "geojson";
 
 import type { GameSide, MapGame, MapTeam } from "../../types";
-import type { TravelInfo } from "../../components/MapTeamPanel";
-import type { MapVenueGroup } from "../../components/MapVenueGamesPanel";
 import { greatCircle, hasCoords, haversineKm } from "../../lib/geo";
-import { DEFAULT_COLOR } from "./markers";
+
+/** The fans' and the plane's colour for a team without one: the spot. */
+export const DEFAULT_COLOR = "#e8643c";
+
+/**
+ * A venue (one map pin) and the games taking place there, built by grouping
+ * the `/api/map` games by coordinates.
+ */
+export interface MapVenueGroup {
+  key: string;
+  venue: string | null;
+  lat: number;
+  lon: number;
+  games: MapGame[]; // sorted earliest-first
+  source: "followed" | "competition";
+}
+
+/** A team's flight to its next away game (computed from coordinates). */
+export interface TravelInfo {
+  destVenue: string;
+  opponent: string;
+  distanceKm: number;
+  flightMinutes: number;
+  tzDelta: number; // signed time-zone change, hours
+  inTransit: boolean; // the away game is within the in-transit window
+}
 
 /** True when an ISO timestamp falls on the viewer's local calendar today. */
 export function isToday(iso: string | null): boolean {
@@ -100,9 +123,11 @@ export function buildNextGames(
 /**
  * Travel-arc FeatureCollection: a great-circle home→host line for every plotted
  * team whose NEXT game is AWAY (a home next-game gets fans, not an arc/plane).
+ * `flying` says whether a plane belongs on it: not once the game has started,
+ * when the team is there.
  */
 export function buildTravelArcs(
-  teams: MapTeam[],
+  teams: readonly MapTeam[],
   nextByTeam: Map<string, NextGame>,
 ): FeatureCollection<LineString> {
   const features: Feature<LineString>[] = [];
@@ -115,7 +140,11 @@ export function buildTravelArcs(
     if (line === null) continue;
     features.push({
       type: "Feature",
-      properties: { team_id: team.team_id, game_id: dest.game_id },
+      properties: {
+        team_id: team.team_id,
+        game_id: dest.game_id,
+        flying: dest.phase === "scheduled",
+      },
       geometry: { type: "LineString", coordinates: line },
     });
   }
@@ -186,7 +215,7 @@ const IN_TRANSIT_HOURS = 48; // a team is "in transit" this close to an away gam
  * (lon/15), and whether the trip is imminent ("in transit").
  */
 export function buildTravelInfo(
-  teams: MapTeam[],
+  teams: readonly MapTeam[],
   nextByTeam: Map<string, NextGame>,
   nowMs: number,
 ): Map<string, TravelInfo> {

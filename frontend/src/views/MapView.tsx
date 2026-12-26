@@ -1,25 +1,101 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import Supercluster from "supercluster";
 import type { FeatureCollection, LineString } from "geojson";
 
-import { useMap, useSchedule, useTeams } from "../hooks";
-import { localDayOffset } from "../lib/time";
-import { hasCoords, haversineKm } from "../lib/geo";
+import { SectionHead, teamCode } from "../components/bs";
+import GameDetailModal from "../components/GameDetailModal";
+import { useMapFocus } from "../components/MapFocusContext";
+import { useTopmostEsc } from "../components/modalChrome";
+import { useIsActiveTab } from "../components/NavigateContext";
+import StaleBanner from "../components/StaleBanner";
 import {
-  COMPETITION_RING,
-  DEFAULT_COLOR,
-  createClusterElement,
-  createClusterTooltipElement,
-  createMarkerElement,
-  createPlaneElement,
+  useCloseTeamDetail,
+  useOpenNation,
+  useOpenTeam,
+} from "../components/TeamDetailPanel";
+import { useTheme } from "../components/ThemeProvider";
+import { useMap, useSchedule, useTeams, useToday } from "../hooks";
+import { hasCoords, haversineKm } from "../lib/geo";
+import { localDayOffset, localKeyFromDate } from "../lib/time";
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
+import type { Game, GameSide, MapTeam } from "../types";
+import {
+  ATLAS_COLORS,
+  FIRST_LABEL_LAYER,
+  atlasFontsLoaded,
+  atlasFontsReady,
+  atlasLook,
+  atlasStyle,
+  paintAtlas,
+  showAtlasNames,
+} from "./map/atlas";
+import {
+  readBasemap,
+  setSatelliteImagery,
+  writeBasemap,
+  type BasemapId,
+} from "./map/basemap";
+import { FLIGHT_ARC, FlightCinematic } from "./map/cinematic";
+import {
+  clusterIndex,
+  clustersInView,
+  countSpec,
+  openCount,
+  openMembers,
+} from "./map/clusters";
+import {
+  BasemapChoice,
+  Legend,
+  MapFilters,
+  MapHeader,
+  MapMessage,
+  ZoomStack,
+  type GeoState,
+  type Tally,
+} from "./map/Controls";
+import { FanCrowd } from "./map/fans";
+import { teamMarkerLabel, venueMarkerLabel } from "./map/labels";
+import {
+  createRoutePlaneElement,
   createTooltipElement,
-  createVenueMarkerElement,
   createVenueTooltipElement,
-  type MapMode,
+  pinSize,
 } from "./map/markers";
 import {
+  asMapGame,
+  distance,
+  gamesAtStadium,
+  homeTeamOf,
+  leadGame,
+  listTrips,
+  mapUnits,
+  plural,
+  stadiumFace,
+  venueFace,
+  venueNote,
+  venueParts,
+  withScores,
+  type MapMode,
+  type Trip,
+} from "./map/model";
+import { screenHeading } from "./map/motion";
+import { CameraOrbit } from "./map/orbit";
+import type { PanelKit } from "./map/parts";
+import { PinLayer, faceSpec, type AwaySpec, type PinSpec, type Scene } from "./map/pinLayer";
+import { frameAll, type Box } from "./map/place";
+import StadiumPanel from "./map/StadiumPanel";
+import { STREET_PITCH, followTilt, pitchAt } from "./map/tilt";
+import {
+  DEFAULT_COLOR,
   buildLiveTeams,
   buildNextGames,
   buildTravelArcs,
@@ -27,55 +103,23 @@ import {
   findFollowedTeamForSide,
   groupGamesByVenue,
   isToday,
-} from "./map/travel";
-import {
-  readBasemap,
-  setSatelliteImagery,
-  writeBasemap,
-  type BasemapId,
-} from "./map/basemap";
-import {
-  clusterMarkerLabel,
-  teamMarkerLabel,
-  venueMarkerLabel,
-} from "./map/labels";
-import { diffKeptMarker, type MarkerSignature } from "./map/reconcile";
-import { CameraOrbit } from "./map/orbit";
-import { FanCrowd } from "./map/fans";
-import { screenHeading } from "./map/motion";
-import { installMissingSprites } from "./map/sprites";
-import { FlightCinematic } from "./map/cinematic";
-import "./map/map.css";
-import type { Game, MapGame, MapTeam } from "../types";
-import MapTeamPanel from "../components/MapTeamPanel";
-import MapVenueGamesPanel, {
+  teamNameKey,
   type MapVenueGroup,
-} from "../components/MapVenueGamesPanel";
-import Select, { type SelectOption } from "../components/Select";
-import StaleBanner from "../components/StaleBanner";
-import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
-import { useMapFocus } from "../components/MapFocusContext";
-import { useCloseTeamDetail, useOpenTeam } from "../components/TeamDetailPanel";
+} from "./map/travel";
+import TravelPanel from "./map/TravelPanel";
+import { useMapIdentify } from "./map/useIdentify";
+import VenueList from "./map/VenueList";
+import VenuePanel from "./map/VenuePanel";
+import "./map/map.css";
 
-/**
- * FREE, keyless vector style from OpenFreeMap. No token/API key required and
- * it ships building footprints plus a ready-made `building-3d`
- * `fill-extrusion` layer (source-layer "building"), so 3D stadium-area
- * buildings render once we tilt the camera and zoom in past z14.
- */
-const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-
-/** Camera tilt (degrees) so building extrusions read as 3D. */
-const DEFAULT_PITCH = 55;
-
-/** Zoom to use when flying to / framing a single stadium. */
-const SINGLE_TEAM_ZOOM = 15.5;
+/** Where a fly-in lands: street level, leaning back so the stadium stands. */
+const STADIUM_CAMERA = { zoom: 15.5, pitch: STREET_PITCH, bearing: -10 };
 
 /**
  * "Tour my teams" pacing. Each stop flies in, slowly orbits ("hovers")
- * around the stadium, then opens that team's page — a relaxed ~12s kiosk
- * cadence (within the 10–15s the dwell was tuned to). All offsets are
- * relative to the start of each stop and must stay ordered < TOUR_STOP_MS.
+ * around the stadium, then opens that team's page: a relaxed 12s kiosk
+ * cadence. All offsets are relative to the start of each stop and must stay
+ * ordered < TOUR_STOP_MS.
  */
 const TOUR_STOP_MS = 12000; // total dwell on each team before the next
 const TOUR_FLY_MS = 3000; // fly-in animation
@@ -86,617 +130,275 @@ const TOUR_PAGE_CLOSE_AT = 11400; // page closes, before the next fly-in
 const TOUR_ORBIT_FROM = -28; // fly-in bearing
 const TOUR_ORBIT_TO = 28; // orbit sweeps to this bearing
 
-/**
- * Marker clustering (supercluster). DOM markers (one absolutely-positioned
- * element per pin, transformed on every camera move) get janky in the low
- * hundreds, which is exactly what "follow all" produces. Above this many pins
- * we collapse nearby ones into a count badge that expands on click/zoom; at or
- * below it we render every pin individually (so a normal follow-set looks
- * exactly as before). 80 keeps the common "your teams + the World Cup" set
- * (~59 pins) un-clustered.
- */
-const CLUSTER_MIN_MARKERS = 80;
-/** supercluster radius (px) — how close two pins must be to merge at a zoom. */
-const CLUSTER_RADIUS = 60;
-/** Above this zoom every pin is shown individually (no clusters). */
-const CLUSTER_MAX_ZOOM = 14;
-/** Don't expand a cluster past this zoom on click (street level is too deep). */
-const CLUSTER_EXPAND_MAX_ZOOM = 16;
-
 /** Default day-window for the "Upcoming games" mode (matches the backend). */
 const DEFAULT_DAYS = 3;
-// Stadiums mode looks this far ahead for each followed team's next away game
-// (so the travel arcs/planes have something to draw even off-window).
+// Stadiums looks this far ahead for each team's next away game, so the
+// routes and planes have something to draw even off-window.
 const STADIUMS_TRAVEL_DAYS = 21;
 /**
  * How often the travel facts re-read the clock. `inTransit` is a purely
- * time-based predicate (a 48h window), so it has to be able to flip while the
- * payload behind it is unchanged. A minute is far finer than a 48h window
- * needs, and coarse enough that the tick costs one Map rebuild a minute.
+ * time-based predicate (a 48h window), so it has to be able to flip while
+ * the payload behind it is unchanged, and so does "Tonight". A minute is far
+ * finer than either needs, and costs one comparison a minute.
  */
-const IN_TRANSIT_TICK_MS = 60_000;
+const CLOCK_TICK_MS = 60_000;
 
-/** Preset upcoming-game windows for the day-window dropdown (replaces the
- *  old slider). Ids are the day counts as strings (Select takes string ids). */
-const DAY_WINDOW_OPTIONS: SelectOption[] = [
-  { id: "3", label: "Next 3 days" },
-  { id: "7", label: "Next 7 days" },
-  { id: "14", label: "Next 14 days" },
-  { id: "30", label: "Next 30 days" },
-];
+/** Framing every pin stops here, so a few pins in one city keep their city. */
+const FIT_MAX_ZOOM = 12;
+/** A map narrower than this takes the phone's smaller pins and key. */
+const COMPACT_REM = 34;
+/** Pins are laid out again each time a zoom has moved this far. */
+const LAYOUT_ZOOM_STEP = 0.5;
+/** Where along a route its label hangs. */
+const ROUTE_LABEL_AT = 0.4;
 
-/** A normalized marker the reconciler can add/remove regardless of its source.
- *  `lat`/`lon`/`sig`/`elementSig` come from MarkerSignature — see reconcile.ts
- *  for what each signature covers and how a kept marker is refreshed. */
-interface MapMarker extends MarkerSignature {
-  id: string;
-  /** The pin's accessible name (MapLibre turns every marker into a button, and
-   *  names them all "Map marker" unless we label them). Part of `sig`, so a
-   *  kept marker's name follows its content instead of freezing at first
-   *  paint — see map/labels.ts for what each kind says. */
-  label: string;
-  makeElement: () => HTMLDivElement;
-  makeTooltip: () => HTMLDivElement;
-  onSelect: () => void;
-  /** True when this pin involves a team the user follows — used to tint a
-   *  cluster amber when it contains any of the user's own teams. */
-  followed: boolean;
-  /** Cluster badges drive their own camera (expand-to-zoom) on click, so the
-   *  reconciler must NOT also fly to street level the way it does for a pin. */
-  isCluster?: boolean;
-}
-
-/**
- * A marker that is currently on the map: the MapLibre marker, the stable host
- * element its badge lives inside (swapping the badge in place keeps the marker
- * — and MapLibre's transform on it — alive), and the spec its once-bound hover
- * and click handlers read through.
- */
-interface LiveMarker {
-  marker: maplibregl.Marker;
-  host: HTMLButtonElement;
-  spec: MapMarker;
-}
-
-/** Per-point properties indexed by supercluster (one per individual pin). */
-interface ClusterPointProps {
-  markerId: string;
-  /** 1 if this pin is a followed team, else 0 (summed into followedCount). */
-  followed: number;
-}
-
-/** Aggregated cluster properties (supercluster map/reduce accumulator). */
-interface ClusterAccumProps {
-  followedCount: number;
-}
-
-/** A selected map pin (drives whichever side panel is open). */
+/** A selected pin, which decides the panel beside the map. */
 type Selection =
   | { kind: "team"; team: MapTeam }
   | { kind: "venue"; venue: MapVenueGroup };
 
-/** Reusable error/empty/loading frame with the dark kiosk chrome. */
-function MapFrame({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex h-[calc(100vh-var(--bs-masthead-h)-7.5rem)] min-h-[420px] items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900">
-      {children}
-    </div>
-  );
-}
+const selectionId = (selection: Selection): string =>
+  selection.kind === "team"
+    ? `team:${selection.team.team_id}`
+    : `venue:${selection.venue.key}`;
 
-/** A segmented toggle between the two map modes. */
-function ModeToggle({
-  mode,
-  onChange,
-}: {
-  mode: MapMode;
-  onChange: (mode: MapMode) => void;
-}) {
-  const options: { value: MapMode; label: string }[] = [
-    { value: "games", label: "Upcoming games" },
-    { value: "stadiums", label: "Stadiums" },
-  ];
-  return (
-    <div className="inline-flex rounded-full border border-zinc-800 bg-zinc-900 p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={mode === option.value}
-          onClick={() => onChange(option.value)}
-          className={
-            "rounded-full px-3 py-1 text-xs font-medium transition-colors " +
-            (mode === option.value
-              ? "bg-amber-500/20 text-amber-400"
-              : "text-zinc-400 hover:text-zinc-200")
-          }
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+const ARCS = "sd-travel-arcs";
 
-/** A segmented toggle between the vector basemap and satellite imagery. */
-function BasemapToggle({
-  value,
-  onChange,
-}: {
-  value: BasemapId;
-  onChange: (basemap: BasemapId) => void;
-}) {
-  const options: { id: BasemapId; label: string }[] = [
-    { id: "vector", label: "Vector" },
-    { id: "satellite", label: "Satellite" },
-  ];
-  return (
-    <div
-      role="group"
-      aria-label="Basemap"
-      className="inline-flex rounded-full border border-zinc-800 bg-zinc-900 p-0.5"
-    >
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          aria-pressed={value === option.id}
-          onClick={() => onChange(option.id)}
-          className={
-            "rounded-full px-3 py-1 text-xs font-medium transition-colors " +
-            (value === option.id
-              ? "bg-amber-500/20 text-amber-400"
-              : "text-zinc-400 hover:text-zinc-200")
-          }
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** A toggle chip for showing/hiding a pin source (your teams / a competition). */
-function FilterChip({
-  label,
-  dotColor,
-  active,
-  onClick,
-}: {
-  label: string;
-  dotColor: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={
-        "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors " +
-        (active
-          ? "border-zinc-600 bg-zinc-800 text-zinc-100"
-          : "border-zinc-800 bg-zinc-900 text-zinc-500 hover:text-zinc-300")
-      }
-    >
-      <span
-        aria-hidden
-        className="inline-block size-2 rounded-full"
-        style={{ backgroundColor: active ? dotColor : "#3f3f46" }}
-      />
-      {label}
-    </button>
-  );
-}
-
-/** Sentinel option id for "no group filter" in the group dropdown. */
-const ALL_GROUPS = "__all__";
-
-// --- Travel arcs (Stadiums mode) ------------------------------------------
-/** Source/layer ids for the great-circle travel arcs. */
-const ARCS_SOURCE = "sd-travel-arcs";
-const ARCS_LAYER = "sd-travel-arcs";
-
-/** Amber dashed line — matches the SportsDash accent. */
-const ARC_COLOR = "#f59e0b"; // amber-500
-
-/** An empty FeatureCollection (used to clear the arc layer in games mode). */
-const EMPTY_FC: FeatureCollection<LineString> = {
-  type: "FeatureCollection",
-  features: [],
-};
-
-/**
- * Fit/zoom the camera to frame ALL markers (not just the clustered subset).
- * A single pin can't form a box, so jump straight to it at street level. Used
- * on first load and when switching map modes.
- */
-function fitMapToMarkers(map: maplibregl.Map, markers: MapMarker[]): void {
-  if (markers.length === 0) return;
-  if (markers.length === 1) {
-    map.jumpTo({
-      center: [markers[0].lon, markers[0].lat],
-      zoom: SINGLE_TEAM_ZOOM,
-    });
-    return;
-  }
-  const bounds = new maplibregl.LngLatBounds();
-  for (const m of markers) bounds.extend([m.lon, m.lat]);
-  map.fitBounds(bounds, { padding: 80, maxZoom: 12, duration: 0 });
+function clockTick(): number {
+  return Math.floor(Date.now() / CLOCK_TICK_MS);
 }
 
 /**
- * Run the current viewport through the supercluster index and return the
- * markers to actually render: original pins where they're un-clustered at this
- * zoom, plus synthesized count-badge markers where supercluster collapsed
- * several. Leaves reuse their full MapMarker spec (logo chip / venue badge,
- * hover, click) so nothing about an individual pin changes — only the SET
- * shrinks, which is what keeps hundreds of "follow all" pins smooth.
+ * The minute as state, advanced by a timer rather than read during render:
+ * a render-derived one can only move when something else renders the view,
+ * so on a map nobody is touching it never would. Parked while the view is
+ * hidden.
  */
-function clusterForViewport(
-  map: maplibregl.Map,
-  index: Supercluster<ClusterPointProps, ClusterAccumProps>,
-  leafById: Map<string, MapMarker>,
-  mode: MapMode,
-  stopOrbit: () => void,
-): MapMarker[] {
-  const b = map.getBounds();
-  const bbox: [number, number, number, number] = [
-    b.getWest(),
-    b.getSouth(),
-    b.getEast(),
-    b.getNorth(),
-  ];
-  const zoom = Math.floor(map.getZoom());
-  const out: MapMarker[] = [];
-  for (const f of index.getClusters(bbox, zoom)) {
-    const [lon, lat] = f.geometry.coordinates;
-    const props = f.properties;
-    if ("cluster" in props) {
-      const clusterId = props.cluster_id;
-      const count = props.point_count;
-      const hasFollowed = props.followedCount > 0;
-      const label = clusterMarkerLabel(count, hasFollowed, mode);
-      out.push({
-        id: `cluster:${clusterId}`,
-        lat,
-        lon,
-        // A cluster id already encodes its point count and zoom, but the
-        // centroid, the tooltip's noun and the expansion zoom the click reads
-        // do not — sign them so a kept badge still refreshes.
-        sig: `${count}|${hasFollowed ? 1 : 0}|${lon},${lat}|${zoom}|${mode}|${label}`,
-        elementSig: `${count}|${hasFollowed ? 1 : 0}`,
-        label,
-        followed: hasFollowed,
-        isCluster: true,
-        makeElement: () => createClusterElement(count, hasFollowed),
-        makeTooltip: () => createClusterTooltipElement(count, hasFollowed, mode),
-        onSelect: () => {
-          // The badge drives its own camera — kill any flyover orbit first,
-          // or its per-frame jumpTo would fight this zoom for the camera.
-          stopOrbit();
-          // Zoom to where this cluster breaks apart (clamped so a tight group
-          // doesn't dive all the way to street level on one click).
-          const expansion = index.getClusterExpansionZoom(clusterId);
-          const target = Math.min(
-            Math.max(expansion, zoom + 1),
-            CLUSTER_EXPAND_MAX_ZOOM,
-          );
-          map.easeTo({
-            center: [lon, lat],
-            zoom: target,
-            pitch: DEFAULT_PITCH,
-            duration: 600,
-            essential: false,
-          });
-        },
-      });
-    } else {
-      const leaf = leafById.get(props.markerId);
-      if (leaf !== undefined) out.push(leaf);
-    }
-  }
-  return out;
-}
-
-/** The current coarse wall-clock bucket the travel facts are keyed on. */
-function transitBucket(): number {
-  return Math.floor(Date.now() / IN_TRANSIT_TICK_MS);
-}
-
-/**
- * That bucket as state, advanced by a timer rather than read during render.
- *
- * A render-derived bucket can only move when something else re-renders the
- * view, so on an idle map — nobody panning, no poll changing the payload — it
- * never advances and the `inTransit` window it gates stays frozen at whatever
- * it was on mount. The interval is what makes the 48h boundary actually land.
- * `setState` with an unchanged bucket is a React no-op, so the steady state
- * costs one comparison a minute.
- *
- * `enabled` gates the timer on Stadiums mode: games mode draws no plane badges
- * and reads no travel facts, so it should pay nothing.
- */
-function useTransitClock(enabled: boolean): number {
-  const [tick, setTick] = useState(transitBucket);
+function useMinute(enabled: boolean): number {
+  const [tick, setTick] = useState(clockTick);
   useEffect(() => {
     if (!enabled) return;
     // Re-read on enable: the clock ran on while the timer was off.
-    setTick(transitBucket());
-    const id = window.setInterval(
-      () => setTick(transitBucket()),
-      IN_TRANSIT_TICK_MS,
-    );
+    setTick(clockTick());
+    const id = window.setInterval(() => setTick(clockTick()), CLOCK_TICK_MS);
     return () => window.clearInterval(id);
   }, [enabled]);
   return tick;
 }
 
-export default function MapView() {
-  const [mode, setMode] = useState<MapMode>("games");
-  const [touring, setTouring] = useState(false);
-  const [geoState, setGeoState] = useState<"idle" | "locating" | "denied">(
-    "idle",
-  );
-  const tourTimersRef = useRef<number[]>([]);
-  // Guards async callbacks (geolocation has no cancellation) from setting state
-  // after the view unmounts.
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const [days, setDays] = useState<number>(DEFAULT_DAYS);
+/** An overlay control's box in the frame, for the pins to keep clear of. */
+function boxOf(el: HTMLElement | null): Box[] {
+  if (el === null) return [];
+  const { offsetLeft: left, offsetTop: top } = el;
+  return [{ left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight }];
+}
 
-  // Stadiums mode only uses `games` to compute travel arcs to each team's NEXT
-  // away game, so it looks further ahead than the user's games-mode window —
-  // otherwise a team whose next trip is >window away would have no arc/plane.
+export default function MapView() {
+  const active = useIsActiveTab("map");
+  const minute = useMinute(active);
+  const reducedMotion = usePrefersReducedMotion();
+  const [mode, setMode] = useState<MapMode>("games");
+  const [days, setDays] = useState<number>(DEFAULT_DAYS);
+  const [touring, setTouring] = useState(false);
+  const [geoState, setGeoState] = useState<GeoState>("idle");
+
+  // ── Data ────────────────────────────────────────────────────────────
+
+  // Stadiums only uses `games` to find each team's next away game, so it
+  // looks further ahead than the window chosen for the games.
   const effectiveDays =
     mode === "stadiums" ? Math.max(days, STADIUMS_TRAVEL_DAYS) : days;
   const mapQuery = useMap(effectiveDays);
   const teamsQuery = useTeams();
+  const todayQuery = useToday();
+  const followedTeams = teamsQuery.data?.teams;
+  const leagues = teamsQuery.data?.leagues;
+  const todayGames = todayQuery.data?.games;
 
-  const teams = useMemo(() => mapQuery.data?.teams ?? [], [mapQuery.data]);
-  const games = useMemo(() => mapQuery.data?.games ?? [], [mapQuery.data]);
+  // `hasCoords` as well: a mid-geocode null/NaN must never reach
+  // `setLngLat`, which throws on it.
+  const teams = useMemo(
+    () => (mapQuery.data?.teams ?? []).filter(hasCoords),
+    [mapQuery.data],
+  );
+  const games = useMemo(
+    () => withScores((mapQuery.data?.games ?? []).filter(hasCoords), todayGames),
+    [mapQuery.data, todayGames],
+  );
 
-  // league_id -> display name from the /teams payload (a fallback label).
-  const leagueNames = useMemo(() => {
-    const byId: Record<string, string> = {};
-    for (const league of teamsQuery.data?.leagues ?? []) {
-      byId[league.id] = league.name;
-    }
-    return byId;
-  }, [teamsQuery.data]);
+  // The day, not the instant: what is drawn says "Tonight" and "Tue", and
+  // must not be redrawn every minute for it.
+  const dayKey = localKeyFromDate(new Date());
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const now = useMemo(() => new Date(), [dayKey]);
 
-  // --- Pin filters (shared across both modes) -------------------------------
+  // ── What is shown (shared across both modes) ────────────────────────
+
   const [followedHidden, setFollowedHidden] = useState(false);
-  const [hiddenComps, setHiddenComps] = useState<Set<string>>(() => new Set());
+  const [hiddenComps, setHiddenComps] = useState<ReadonlySet<string>>(() => new Set());
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
-
-  const passesFilters = useMemo(
-    () =>
-      (item: { source: string; league_id: string; group: string | null }) => {
-        if (item.source === "followed") return !followedHidden;
-        if (hiddenComps.has(item.league_id)) return false;
-        if (activeGroup !== null && item.group !== activeGroup) return false;
-        return true;
-      },
+  const passesFilters = useCallback(
+    (item: { source: string; league_id: string; group: string | null }) => {
+      if (item.source === "followed") return !followedHidden;
+      if (hiddenComps.has(item.league_id)) return false;
+      return activeGroup === null || item.group === activeGroup;
+    },
     [followedHidden, hiddenComps, activeGroup],
   );
+  const visibleTeams = useMemo(() => teams.filter(passesFilters), [teams, passesFilters]);
+  const visibleGames = useMemo(() => games.filter(passesFilters), [games, passesFilters]);
 
-  // Filter by hasCoords as well: the payload normally only carries resolved
-  // venues, but guarding here keeps a mid-geocode null/NaN from ever reaching
-  // `new maplibregl.Marker().setLngLat(...)`, which throws on non-finite input.
-  const visibleTeams = useMemo(
-    () => teams.filter((t) => hasCoords(t) && passesFilters(t)),
-    [teams, passesFilters],
+  const leagueName = useCallback(
+    (item: { league_id: string; league_name: string | null }): string =>
+      item.league_name ??
+      leagues?.find((league) => league.id === item.league_id)?.name ??
+      item.league_id,
+    [leagues],
   );
-  const visibleGames = useMemo(
-    () => games.filter((g) => hasCoords(g) && passesFilters(g)),
-    [games, passesFilters],
-  );
-
-  // The active dataset (drives the legend, group chips, and count chip).
-  const activeItems = mode === "games" ? games : teams;
-
-  // Legend: "Your teams" plus one chip per distinct competition in the active
-  // dataset. MapTeam and MapGame share source/league_id/league_name fields.
-  const legend = useMemo(() => {
-    const hasFollowed = activeItems.some((item) => item.source === "followed");
-    const competitions: { id: string; name: string }[] = [];
-    const seen = new Set<string>();
-    for (const item of activeItems) {
-      if (item.source !== "competition" || seen.has(item.league_id)) continue;
-      seen.add(item.league_id);
-      competitions.push({
-        id: item.league_id,
-        name: item.league_name ?? leagueNames[item.league_id] ?? item.league_id,
-      });
+  const sources = useMemo(() => {
+    const items = mode === "games" ? games : teams;
+    const competitions = new Map<string, string>();
+    const groups = new Set<string>();
+    for (const item of items) {
+      if (item.source !== "competition") continue;
+      competitions.set(item.league_id, leagueName(item));
+      if (item.group) groups.add(item.group);
     }
-    return { hasFollowed, competitions };
-  }, [activeItems, leagueNames]);
+    return {
+      mine: items.some((item) => item.source === "followed"),
+      competitions: [...competitions].map(([id, name]) => ({ id, name })),
+      groups: [...groups].sort(),
+    };
+  }, [mode, games, teams, leagueName]);
 
-  const groups = useMemo(() => {
-    const seen = new Set<string>();
-    for (const item of activeItems) {
-      if (item.source === "competition" && item.group) seen.add(item.group);
-    }
-    return [...seen].sort();
-  }, [activeItems]);
-
-  // Venue groups for "games" mode (one pin per venue).
   const venueGroups = useMemo(
     () => (mode === "games" ? groupGamesByVenue(visibleGames) : []),
     [mode, visibleGames],
   );
 
-  // Every plotted team's NEXT game (home or away) — drives which travel visual
-  // they get: an away next-game flies a plane along an arc, a home next-game
-  // draws fans converging on the stadium.
-  const nextByTeam = useMemo(() => buildNextGames(teams, games), [teams, games]);
-
-  // A stable content signature of the travel inputs (each plotted team's home
-  // coords + its next game). The 30s map refetch hands back fresh array refs
-  // even when the content is identical; keying the derived arcs/home-venues/
-  // facts on this signature keeps their identity stable across polls, so the
-  // plane/fan animations don't tear down and restart every 30 seconds.
-  const travelSig = useMemo(() => {
-    const parts: string[] = [];
-    for (const team of teams) {
-      if (!hasCoords(team)) continue;
-      const n = nextByTeam.get(team.team_id);
-      const g = n
-        ? `${n.isHome ? "H" : "A"}:${n.game.game_id}:${n.game.lat.toFixed(3)},${n.game.lon.toFixed(3)}`
-        : "-";
-      parts.push(
-        `${team.team_id}@${team.lat.toFixed(3)},${team.lon.toFixed(3)}#${g}`,
-      );
-    }
-    return parts.sort().join("|");
-  }, [teams, nextByTeam]);
-
-  // Travel arcs (Stadiums mode): home venue -> host venue, away next-games only.
-  // Keyed on travelSig so the identity is stable across content-identical
-  // refetches (teams/nextByTeam are read fresh — same content as the sig).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const travelArcs = useMemo(() => buildTravelArcs(teams, nextByTeam), [travelSig]);
-
-  // Travel facts per team with an away next-game (distance / flight time / tz /
-  // in-transit), shown in the team panel and as the pin's plane badge. Unlike
-  // the arcs above this also keys on a clock bucket, because `inTransit` is a
-  // purely time-based predicate: on travelSig alone it would stay pinned at
-  // whatever it was when the view mounted. The bucket is timer-backed (see
-  // useTransitClock) precisely so it advances on a map nobody is touching.
-  const transitTick = useTransitClock(mode === "stadiums");
-  const travelByTeam = useMemo(
-    () => buildTravelInfo(teams, nextByTeam, Date.now()),
-    // travelSig is the content hash of teams + nextByTeam (both read fresh);
-    // transitTick is the clock. The directive must sit on the line ABOVE the
-    // dependency array — that is the node exhaustive-deps reports on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [travelSig, transitTick],
+  const identify = useMapIdentify({
+    games, teams, followed: followedTeams, leagues, today: todayGames,
+  });
+  const follows = useMemo(() => {
+    const ids = new Set((followedTeams ?? []).map((team) => team.id));
+    const names = new Set((followedTeams ?? []).map((team) => teamNameKey(team.name)));
+    return (side: GameSide) =>
+      (side.team_id !== null && ids.has(side.team_id)) || names.has(teamNameKey(side.name));
+  }, [followedTeams]);
+  const kit = useMemo<PanelKit>(
+    () => ({ identify, follows, now, leagueName }),
+    [identify, follows, now, leagueName],
   );
 
-  // Which teams the plane badge is drawn on, as a content signature rather than
-  // the Map above. `travelByTeam` gets a fresh identity every clock tick, and
-  // the markers memo must NOT: it feeds clusterPoints, and a new array there
-  // rebuilds the whole supercluster index. Ticking a clock is not allowed to
-  // cost a periodic full re-index, so the markers only ever see the flags, and
-  // only when one actually flips.
-  const inTransitSig = useMemo(() => {
-    const ids: string[] = [];
-    for (const [teamId, info] of travelByTeam) {
-      if (info.inTransit) ids.push(teamId);
-    }
-    return ids.sort().join("|");
-  }, [travelByTeam]);
+  // ── Travel ──────────────────────────────────────────────────────────
+
+  // Among the games only your own teams' trips are drawn; Stadiums draws
+  // every plotted team's.
+  const travellers = useMemo(
+    () =>
+      mode === "games"
+        ? visibleTeams.filter((team) => team.source === "followed")
+        : visibleTeams,
+    [mode, visibleTeams],
+  );
+  const nextByTeam = useMemo(() => buildNextGames(teams, games), [teams, games]);
+
+  // A content signature of the travel inputs. The 30s refetch hands back
+  // fresh arrays even when nothing in them changed; keying what is derived
+  // on this keeps its identity across polls, so the planes do not start
+  // over every 30 seconds.
+  const travelSig = useMemo(
+    () =>
+      travellers
+        .map((team) => {
+          const next = nextByTeam.get(team.team_id);
+          if (next === undefined) return team.team_id;
+          const { game, isHome } = next;
+          const at = `${game.lat.toFixed(3)},${game.lon.toFixed(3)}`;
+          return (
+            `${team.team_id}@${team.lat.toFixed(3)},${team.lon.toFixed(3)}#` +
+            `${isHome ? "H" : "A"}:${game.game_id}:${game.phase}:${game.start_time}:${at}`
+          );
+        })
+        .sort()
+        .join("|"),
+    [travellers, nextByTeam],
+  );
+  const travelArcs = useMemo(
+    () => buildTravelArcs(travellers, nextByTeam),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [travelSig],
+  );
+  const travelByTeam = useMemo(
+    () => buildTravelInfo(travellers, nextByTeam, Date.now()),
+    // travelSig is the content of both; the minute is the clock that
+    // `inTransit` is read against.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [travelSig, minute],
+  );
+  const trips = useMemo(
+    () => listTrips(travellers, nextByTeam, travelByTeam),
+    [travellers, nextByTeam, travelByTeam],
+  );
+  // Which pins wear the plane, as content rather than the Map above: that
+  // gets a fresh identity every minute, and the pins must not.
+  const inTransitSig = [...travelByTeam]
+    .filter(([, info]) => info.inTransit)
+    .map(([id]) => id)
+    .sort()
+    .join("|");
   const inTransitIds = useMemo(
     () => new Set(inTransitSig === "" ? [] : inTransitSig.split("|")),
     [inTransitSig],
   );
-
-  // Teams with a game HAPPENING (live or today) — clicking one's pin celebrates
-  // with a fan burst (see the marker click handler). Recomputed on each poll so
-  // a game going live mid-session arms the celebration.
+  // Teams with a game live or today: going to one's ground brings its fans.
   const liveTeams = useMemo(() => buildLiveTeams(teams, games), [teams, games]);
-  const liveTeamsRef = useRef(liveTeams);
-  liveTeamsRef.current = liveTeams;
 
-  // --- The selected pin drives whichever side panel is open -----------------
+  // ── Selection ───────────────────────────────────────────────────────
+
   const [selected, setSelected] = useState<Selection | null>(null);
-  const onSelectRef = useRef<(selection: Selection) => void>(() => {});
-  onSelectRef.current = setSelected;
-  // Switching modes closes any open panel (its pin no longer exists).
+  const [tripTeam, setTripTeam] = useState<string | null>(null);
+  const [openGameId, setOpenGameId] = useState<string | null>(null);
+  // Switching modes closes the panel (its pin no longer exists).
   useEffect(() => {
     setSelected(null);
   }, [mode]);
-  // Closing the side panel stops the flyover orbit — the show belongs to the
-  // open pin/game.
-  useEffect(() => {
-    if (selected === null) orbitRef.current?.stop();
-  }, [selected]);
-  // The panels render the CURRENT payload for the selected pin, not the
-  // snapshot captured when it was clicked — a poll that scores a game or drops
-  // a finished one has to reach an already-open panel too. A selection that
-  // has left the payload entirely (its last game went final, or a filter hid
-  // it) keeps its captured content rather than emptying the panel mid-read.
-  const livePinned = useMemo<Selection | null>(() => {
+  // The panel shows the CURRENT payload for the selected pin, not the one it
+  // was picked from. A selection that has left the payload (its last game
+  // went final, or a filter hid it) keeps what it had rather than emptying
+  // the panel mid-read.
+  const shown = useMemo<Selection | null>(() => {
     if (selected === null) return null;
     if (selected.kind === "venue") {
-      const group = venueGroups.find((g) => g.key === selected.venue.key);
-      return group === undefined ? selected : { kind: "venue", venue: group };
+      const venue = venueGroups.find((group) => group.key === selected.venue.key);
+      return venue === undefined ? selected : { kind: "venue", venue };
     }
-    const team = visibleTeams.find((t) => t.team_id === selected.team.team_id);
+    const team = visibleTeams.find((item) => item.team_id === selected.team.team_id);
     return team === undefined ? selected : { kind: "team", team };
   }, [selected, venueGroups, visibleTeams]);
+  const selectedId = selected === null ? null : selectionId(selected);
 
-  // --- Normalized marker list for the active mode ---------------------------
-  const markers = useMemo<MapMarker[]>(() => {
-    if (mode === "games") {
-      return venueGroups.map((group) => {
-        const pulse = group.games.some(
-          (game) => game.phase === "in_progress" || isToday(game.start_time),
-        );
-        const label = venueMarkerLabel(group, pulse);
-        return {
-          id: `venue:${group.key}`,
-          lat: group.lat,
-          lon: group.lon,
-          // The whole group: the badge count and hover label read it, and so
-          // does the venue panel this pin's click opens (scores, phase, the
-          // fixtures still in the window). The accessible name rides along
-          // spelled out, so a renamed venue or a changed count re-labels the
-          // kept marker rather than keeping the name it was born with.
-          sig: `${pulse ? 1 : 0}|${label}|${JSON.stringify(group)}`,
-          elementSig: `${pulse ? 1 : 0}|${group.source}|${group.games.length}`,
-          label,
-          followed: group.source === "followed",
-          makeElement: () => createVenueMarkerElement(group, pulse),
-          makeTooltip: () => createVenueTooltipElement(group),
-          onSelect: () => onSelectRef.current({ kind: "venue", venue: group }),
-        };
-      });
-    }
-    return visibleTeams.map((team) => {
-      const pulse = isToday(team.next_match_time);
-      const inTransit = inTransitIds.has(team.team_id);
-      const label = teamMarkerLabel(team, pulse, inTransit);
-      return {
-        id: `team:${team.team_id}`,
-        lat: team.lat,
-        lon: team.lon,
-        // The whole team plus the two derived flags (neither is a field on it):
-        // the tooltip shows the next match and the team panel shows venue
-        // facts / weather / travel, all of which move between polls. The
-        // accessible name rides along spelled out (see the venue pin above).
-        sig: `${pulse ? 1 : 0}${inTransit ? 1 : 0}|${label}|${JSON.stringify(team)}`,
-        elementSig:
-          `${pulse ? 1 : 0}${inTransit ? 1 : 0}|${team.source}|` +
-          `${team.color ?? ""}|${team.logo_url ?? ""}|${team.name}`,
-        label,
-        followed: team.source === "followed",
-        makeElement: () => createMarkerElement(team, pulse, inTransit),
-        makeTooltip: () => createTooltipElement(team),
-        onSelect: () => onSelectRef.current({ kind: "team", team }),
-      };
-    });
-  }, [mode, venueGroups, visibleTeams, inTransitIds]);
+  // A stadium's panel shows its own team's trip; otherwise the reader picks.
+  const offered = useMemo(
+    () =>
+      selected?.kind === "team"
+        ? trips.filter((trip) => trip.team.team_id === selected.team.team_id)
+        : trips,
+    [selected, trips],
+  );
+  const trip = offered.find((item) => item.team.team_id === tripTeam) ?? offered[0] ?? null;
+  const units = mapUnits(teams);
 
-  // Schedule over the competition window, grouped by venue, so a clicked
-  // host-stadium pin in "Stadiums" mode lists every match played there.
+  // Every match at a competition's ground, played or not: the map's own
+  // window is too short to hold a tournament.
   const scheduleQuery = useSchedule(localDayOffset(-21), localDayOffset(60));
   const matchesByVenue = useMemo(() => {
-    const compLeagues = new Set(
-      teams
-        .filter((team) => team.source === "competition")
-        .map((team) => team.league_id),
+    const competitions = new Set(
+      teams.filter((team) => team.source === "competition").map((team) => team.league_id),
     );
     const byVenue: Record<string, Game[]> = {};
     for (const game of scheduleQuery.data ?? []) {
-      if (!game.venue || !compLeagues.has(game.league_id)) continue;
+      if (!game.venue || !competitions.has(game.league_id)) continue;
       (byVenue[game.venue] ??= []).push(game);
     }
     for (const list of Object.values(byVenue)) {
@@ -704,367 +406,331 @@ export default function MapView() {
     }
     return byVenue;
   }, [scheduleQuery.data, teams]);
+  const stadiumGames = useMemo(() => {
+    if (shown?.kind !== "team") return [];
+    const { team } = shown;
+    const matches = team.source === "competition" ? matchesByVenue[team.venue ?? ""] : undefined;
+    return matches === undefined
+      ? gamesAtStadium(team, games)
+      : matches.map((game) => asMapGame(game, team));
+  }, [shown, matchesByVenue, games]);
 
-  const reducedMotion = usePrefersReducedMotion();
-  // The auto-tour opens each team's page and dismisses it before the next stop.
-  const openTeam = useOpenTeam();
-  const closeTeamDetail = useCloseTeamDetail();
+  // ── The frame ───────────────────────────────────────────────────────
+
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<Map<string, LiveMarker>>(new window.Map());
-  const planesRef = useRef<maplibregl.Marker[]>([]);
-  const cinematicRef = useRef<FlightCinematic | null>(null);
-  const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
-  // The slow flyover orbit that starts after a pin-click fly-in lands (and
-  // after the flight cinematic's dive). Created with the map; stopped by user
-  // interaction, panel close, tab hide, mode switch, or unmount.
-  const orbitRef = useRef<CameraOrbit | null>(null);
-  // Mirrors the IntersectionObserver below: false while the map's view is
-  // mounted-but-hidden, so fan crowds park their rAF loops instead of
-  // animating for nobody (the same reason the orbit stops on tab hide).
-  const mapVisibleRef = useRef(true);
-  // Fresh reduced-motion for the once-attached marker click handlers — they
-  // are bound inside the mount-once map effect, so their closures would keep
-  // the first render's value without a ref.
-  const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
-  // Basemap (vector/satellite) — persisted like the theme/ticker prefs. The
-  // ref mirrors the state for the mount-once map effect's style handlers.
+  const zoomRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
+  const colsRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  // Pins are laid out in px and drawn in rem, which the kiosk scale moves.
+  const [stage, setStage] = useState({ rem: 16, compact: false });
+  const { rem, compact } = stage;
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (frame === null) return;
+    const measure = () => {
+      if (frame.clientWidth === 0) return; // the view is hidden
+      const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const narrow = frame.clientWidth < COMPACT_REM * root;
+      setStage((was) =>
+        was.rem === root && was.compact === narrow ? was : { rem: root, compact: narrow },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
   const [basemap, setBasemap] = useState<BasemapId>(readBasemap);
-  const basemapRef = useRef(basemap);
-  basemapRef.current = basemap;
-  // Assigned inside the map effect; applies the current basemapRef choice to
-  // the live style (retrying via styledata while the style is still loading).
-  const applyBasemapRef = useRef<(() => void) | null>(null);
-  // Low-level reconciler: make the live DOM markers equal exactly this set
-  // (add/remove by id). Framing the camera is renderViewport's job, not this.
-  const syncMarkersRef = useRef<((current: MapMarker[]) => void) | null>(null);
+  const { theme } = useTheme();
+  const look = atlasLook(theme, basemap);
 
-  // The map effect mounts once, so it reads the latest markers through a ref.
-  const markersStateRef = useRef(markers);
-  markersStateRef.current = markers;
+  // ── Pins ────────────────────────────────────────────────────────────
 
-  // --- Marker clustering (supercluster) -------------------------------------
-  // DOM markers don't scale to hundreds of pins (each is an element the map
-  // transforms on every camera move), which is exactly what "follow all"
-  // produces. Above CLUSTER_MIN_MARKERS we index the pins and render only the
-  // current viewport's clusters/leaves; at/below it we render every pin so a
-  // normal follow-set looks and behaves exactly as before.
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
+  // The handlers a pin keeps for its whole life read the latest through this.
+  const pickRef = useRef<(selection: Selection, from: "map" | "list") => void>(() => {});
+  const pins = useMemo<PinSpec[]>(() => {
+    if (mode === "games") {
+      return venueGroups.map((venue) => {
+        const face = venueFace(venue, identify, now);
+        const label = venueMarkerLabel(venue, now);
+        return {
+          id: `venue:${venue.key}`,
+          lat: venue.lat,
+          lon: venue.lon,
+          label,
+          sig: `${label}|${JSON.stringify(venue)}`,
+          followed: venue.source === "followed",
+          count: 1,
+          ...faceSpec(face, compact, pinSize(face, compact, rem)),
+          tip: () => createVenueTooltipElement(venue),
+          note: compact ? null : venueNote(venue, "open", now),
+          selectedNote: venueNote(venue, compact ? "short" : "selected", now),
+          onPick: () => pickRef.current({ kind: "venue", venue }, "map"),
+        };
+      });
+    }
+    return visibleTeams.map((team) => {
+      const away = inTransitIds.has(team.team_id);
+      const face = stadiumFace(team, away, now);
+      const label = teamMarkerLabel(team, isToday(team.next_match_time), away);
+      return {
+        id: `team:${team.team_id}`,
+        lat: team.lat,
+        lon: team.lon,
+        label,
+        sig: `${label}|${JSON.stringify(team)}`,
+        followed: team.source === "followed",
+        count: 1,
+        ...faceSpec(face, compact, pinSize(face, compact, rem)),
+        tip: () => createTooltipElement(team),
+        note: null,
+        selectedNote: {
+          kind: "name",
+          head: venueParts(team.venue).title,
+          sub: compact ? "" : team.name,
+        },
+        onPick: () => pickRef.current({ kind: "team", team }, "map"),
+      };
+    });
+  }, [mode, venueGroups, visibleTeams, inTransitIds, identify, now, compact, rem]);
+  const pinIndex = useMemo(() => clusterIndex(pins), [pins]);
+  const pinById = useMemo(() => new Map(pins.map((pin) => [pin.id, pin])), [pins]);
 
-  // id -> full MapMarker spec, so a clustered leaf renders with its original
-  // element/hover/click (logo chip / venue badge) — only the SET shrinks.
-  const leafById = useMemo(() => {
-    const byId = new window.Map<string, MapMarker>();
-    for (const marker of markers) byId.set(marker.id, marker);
-    return byId;
-  }, [markers]);
-  const leafByIdRef = useRef(leafById);
-  leafByIdRef.current = leafById;
+  // Where your team lives while it is away, unless that ground has a pin.
+  const aways = useMemo<AwaySpec[]>(() => {
+    if (mode !== "games") return [];
+    return trips
+      .filter(
+        ({ team }) =>
+          !venueGroups.some(
+            (venue) => haversineKm(venue.lat, venue.lon, team.lat, team.lon) < 1,
+          ),
+      )
+      .map(({ team, info }) => {
+        const venue = venueParts(info.destVenue).title;
+        return {
+          id: team.team_id,
+          lat: team.lat,
+          lon: team.lon,
+          code: teamCode(team.name, team.abbreviation),
+          color: team.color,
+          team: team.name,
+          venue,
+          label: `${team.name}, away at ${venue}. Show the trip`,
+          onPick: () => setTripTeam(team.team_id),
+        };
+      });
+  }, [mode, trips, venueGroups]);
 
-  // One GeoJSON point per pin for supercluster (carries the id back + a
-  // followed flag so a cluster tints amber when it holds your teams).
-  const clusterPoints = useMemo<
-    Supercluster.PointFeature<ClusterPointProps>[]
-  >(
-    () =>
-      markers.map((marker) => ({
-        type: "Feature",
-        properties: { markerId: marker.id, followed: marker.followed ? 1 : 0 },
-        geometry: { type: "Point", coordinates: [marker.lon, marker.lat] },
-      })),
-    [markers],
-  );
+  // The label on the route the travel panel is about.
+  const route = useMemo<Scene["route"]>(() => {
+    if (mode !== "games" || compact || trip === null) return null;
+    const line = travelArcs.features.find(
+      (feature) => feature.properties?.team_id === trip.team.team_id,
+    )?.geometry.coordinates;
+    if (line === undefined) return null;
+    const [lon, lat] = line[Math.round((line.length - 1) * ROUTE_LABEL_AT)];
+    const { value, unit } = distance(trip.info.distanceKm, units);
+    return {
+      lat,
+      lon,
+      note: {
+        kind: "name",
+        head: `${teamCode(trip.team.name, trip.team.abbreviation)} to ${venueParts(trip.info.destVenue).title}`,
+        sub: `${value} ${unit}`,
+      },
+    };
+  }, [mode, compact, trip, travelArcs, units]);
 
-  const clusterIndexRef = useRef<Supercluster<
-    ClusterPointProps,
-    ClusterAccumProps
-  > | null>(null);
+  // ── The live map ────────────────────────────────────────────────────
 
-  // Compute the markers to render for the current camera and push them through
-  // the reconciler. `refit` frames ALL pins first (mode switch / first load);
-  // the resulting camera move re-clusters via the moveend handler. Stored in a
-  // ref so the once-mounted map effect's moveend listener calls the latest.
-  const renderViewportRef = useRef<((refit: boolean) => void) | null>(null);
-  const renderViewport = (refit: boolean): void => {
-    const map = mapRef.current;
-    if (map === null) return;
-    const full = markersStateRef.current;
-    if (refit) fitMapToMarkers(map, full);
-    const index = clusterIndexRef.current;
-    const toRender =
-      index === null
-        ? full
-        : clusterForViewport(map, index, leafByIdRef.current, modeRef.current, () =>
-            orbitRef.current?.stop(),
-          );
-    syncMarkersRef.current?.(toRender);
-  };
-  renderViewportRef.current = renderViewport;
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const layerRef = useRef<PinLayer | null>(null);
+  const cinematicRef = useRef<FlightCinematic | null>(null);
+  // The slow orbit after a fly-in lands (and after the flight's dive).
+  const orbitRef = useRef<CameraOrbit | null>(null);
+  const crowdRef = useRef<FanCrowd | null>(null);
+  const tourTimersRef = useRef<number[]>([]);
+  // False while the view is mounted but hidden, so crowds and planes park
+  // instead of animating for nobody.
+  const mapVisibleRef = useRef(true);
 
-  // Latest arc FeatureCollection + the data we should actually paint (the full
-  // set in Stadiums mode, an empty set in games mode), read by the map effect.
-  const arcDataRef = useRef<FeatureCollection<LineString>>(EMPTY_FC);
-  arcDataRef.current = mode === "stadiums" ? travelArcs : EMPTY_FC;
-
-  // --- Focus-on-a-venue (from the team profile's "Next match" card) ----------
-  const { target: focusTarget, clear: clearFocus } = useMapFocus();
-  // Latest data the focus resolver reads (it runs from timers, not a render).
-  const focusDataRef = useRef({ games, venueGroups, teams });
-  focusDataRef.current = { games, venueGroups, teams };
-  const pendingFocusRef = useRef<typeof focusTarget>(null);
-  const focusTimersRef = useRef<number[]>([]);
-  // Cancel any pending focus timers when the map view unmounts.
-  useEffect(
-    () => () => focusTimersRef.current.forEach((id) => window.clearTimeout(id)),
-    [],
-  );
+  const openTeam = useOpenTeam();
+  const openNation = useOpenNation();
+  const closeTeamDetail = useCloseTeamDetail();
 
   const cancelCinematic = useCallback((): void => {
     cinematicRef.current?.stop();
     orbitRef.current?.stop();
   }, []);
-  useEffect(() => cancelCinematic, [cancelCinematic]);
-
-  // Click-to-celebrate: a one-shot crowd walking into the stadium of a team
-  // whose game is happening — the SAME shared mechanic as the flight
-  // cinematic's arrival crowd (map/fans.ts), just self-contained here so
-  // repeated clicks never stack and it never collides with the cinematic's
-  // crowd (which lives in cinematicRef).
-  const celebrateCrowdRef = useRef<FanCrowd | null>(null);
   const stopCelebrate = useCallback((): void => {
-    celebrateCrowdRef.current?.stop();
-    celebrateCrowdRef.current = null;
+    crowdRef.current?.stop();
+    crowdRef.current = null;
   }, []);
-  const celebrateFansAt = (lon: number, lat: number, color: string): void => {
+  const stopTour = useCallback((): void => {
+    if (tourTimersRef.current.length === 0) return;
+    tourTimersRef.current.forEach((id) => window.clearTimeout(id));
+    tourTimersRef.current = [];
+    closeTeamDetail(); // drop any team page the tour had opened
+    setTouring(false);
+  }, [closeTeamDetail]);
+  /** Every show gives the camera up before something else moves it. */
+  const takeCamera = useCallback((): void => {
+    stopTour();
+    cancelCinematic();
+    stopCelebrate();
+  }, [stopTour, cancelCinematic, stopCelebrate]);
+
+  /** Draw the pins for the camera as it stands. */
+  const drawPins = (): void => {
     const map = mapRef.current;
-    if (map === null) return;
-    stopCelebrate(); // a fresh click replaces any in-flight crowd
-    celebrateCrowdRef.current = new FanCrowd({
-      map,
-      lon,
-      lat,
-      color,
-      isVisible: () => mapVisibleRef.current && !document.hidden,
-    }).start();
+    const layer = layerRef.current;
+    if (map === null || layer === null) return;
+    const inView =
+      pinIndex === null
+        ? pins
+        : clustersInView(map, pinIndex, pinById, {
+            mode,
+            rem,
+            open: (center, zoom) => {
+              takeCamera();
+              openCount(map, center, zoom, reducedMotion);
+            },
+          });
+    layer.render({
+      pins: inView,
+      selected: selectedId,
+      aways,
+      route,
+      keepOut: [...boxOf(zoomRef.current), ...boxOf(legendRef.current)],
+      cap: compact ? 2 : 3,
+      rem,
+      countFor: (members, lat, lon) =>
+        countSpec({
+          id: `fold:${members.map((pin) => pin.id).sort().join("+")}`,
+          count: members.reduce((sum, pin) => sum + pin.count, 0),
+          followed: members.some((pin) => pin.followed),
+          lat, lon, mode, rem,
+          onPick: () => {
+            takeCamera();
+            openMembers(map, members, reducedMotion);
+          },
+        }),
+    });
   };
-  // Fired from the marker click handler (via a ref, so it reads fresh live data
-  // and reduced-motion each render): celebrate only when the clicked team has a
-  // game happening.
-  const maybeCelebrateRef = useRef<
-    (teamId: string, lon: number, lat: number) => void
-  >(() => {});
-  maybeCelebrateRef.current = (teamId, lon, lat) => {
-    if (reducedMotion) return;
-    const color = liveTeamsRef.current.get(teamId);
-    if (color) celebrateFansAt(lon, lat, color);
-  };
 
-  const runFlightCinematic = (home: [number, number], dest: [number, number], color: string): void => {
-    cinematicRef.current?.start(home, dest, color);
-  };
-
-  const celebrateFansRef = useRef(celebrateFansAt);
-  celebrateFansRef.current = celebrateFansAt;
-  const runFlightRef = useRef(runFlightCinematic);
-  runFlightRef.current = runFlightCinematic;
-
-  useEffect(() => {
-    if (!focusTarget) return;
-    // Capture THIS request's target; identity checks below stop a stale timer
-    // from an earlier request acting on a newer one (and vice-versa).
-    const target = focusTarget;
-    focusTimersRef.current.forEach((id) => window.clearTimeout(id));
-    pendingFocusRef.current = target;
-    // Switch to Stadiums (the travel layer's home) and widen the games window
-    // so the target fixture's venue coords are present to fly the plane to.
-    setMode("stadiums");
-    setDays(30);
-
-    const tryResolve = (): boolean => {
-      const map = mapRef.current;
-      if (pendingFocusRef.current !== target || map === null) return false;
-      const { games: g, teams: ts } = focusDataRef.current;
-      const game = g.find((item) => item.game_id === target.gameId);
-      if (game === undefined || !hasCoords(game)) return false;
-      pendingFocusRef.current = null;
-      const dest: [number, number] = [game.lon, game.lat];
-      const team = target.teamId
-        ? ts.find((t) => t.team_id === target.teamId)
-        : undefined;
-      const color = team?.color ?? DEFAULT_COLOR;
-      // Away game with a known home: fly the plane there, fans pour in on
-      // arrival. Home game / no home coords / reduced motion: just go there
-      // with a one-shot home crowd when motion is enabled.
-      if (
-        target.isHome ||
-        team === undefined ||
-        !hasCoords(team) ||
-        reducedMotion
-      ) {
-        cancelCinematic();
-        map.flyTo({
-          center: dest,
-          zoom: SINGLE_TEAM_ZOOM,
-          pitch: DEFAULT_PITCH,
-          essential: false,
-        });
-        if (!reducedMotion) celebrateFansRef.current(dest[0], dest[1], color);
-      } else {
-        runFlightRef.current([team.lon, team.lat], dest, color);
-      }
-      return true;
-    };
-
-    // The fixture's venue isn't on the map (not geocoded / outside the window):
-    // fall back to the followed team's home stadium.
-    const fallback = (): void => {
-      const map = mapRef.current;
-      if (pendingFocusRef.current !== target) return;
-      pendingFocusRef.current = null;
-      if (map === null || target.teamId === null) return;
-      const team = focusDataRef.current.teams.find(
-        (t) => t.team_id === target.teamId,
-      );
-      if (team === undefined || !hasCoords(team)) return;
-      cancelCinematic(); // replaces any running show (and the flyover orbit)
-      map.flyTo({
-        center: [team.lon, team.lat],
-        zoom: SINGLE_TEAM_ZOOM,
-        pitch: DEFAULT_PITCH,
-        essential: false,
-      });
-    };
-
-    // Poll a few times while the wider window loads, then fall back. (Timers
-    // live in a ref so clearing `focusTarget` below doesn't cancel them.)
-    focusTimersRef.current = [
-      window.setTimeout(tryResolve, 400),
-      window.setTimeout(tryResolve, 1100),
-      window.setTimeout(tryResolve, 2200),
-      window.setTimeout(fallback, 3400),
-    ];
-    clearFocus();
-  }, [focusTarget, clearFocus, reducedMotion, cancelCinematic]);
-  // --- Games mode: click ANY upcoming game in the venue panel → travel show --
-  // Replays the travel visuals for THAT fixture (not just each team's next
-  // game): a followed AWAY side flies the plane from its home venue along a
-  // great-circle (one-shot cinematic: arc draws, plane flies, fans burst on
-  // arrival, the dive settles into the flyover orbit); a followed HOME side
-  // skips the flight and just streams the fans in; anything else — or reduced
-  // motion — falls back to the plain fly-to. The panel still opens the box
-  // score modal on the same click.
-  // Returns true when it takes over the whole map (the flight cinematic) —
-  // the venue panel then skips the box-score modal so it never covers the
-  // flight the user clicked to watch.
-  const onVenueGameClick = (game: MapGame): boolean => {
+  /** Flat, north up, every pin in the frame and clear of the controls. */
+  const fitAll = (animate: boolean): void => {
     const map = mapRef.current;
-    if (map === null || !hasCoords(game)) return false;
-    const dest: [number, number] = [game.lon, game.lat];
-    const awayTeam = findFollowedTeamForSide(teams, game.away);
-    const homeTeam = findFollowedTeamForSide(teams, game.home);
-    if (!reducedMotion && awayTeam !== undefined && hasCoords(awayTeam)) {
-      runFlightCinematic(
-        [awayTeam.lon, awayTeam.lat],
-        dest,
-        awayTeam.color ?? game.away.color ?? DEFAULT_COLOR,
-      );
-      return true; // the flight owns the map — no modal over it
+    const frame = containerRef.current;
+    if (map === null || frame === null || pins.length === 0) return;
+    if (pins.length === 1) {
+      map.jumpTo({ center: [pins[0].lon, pins[0].lat], ...STADIUM_CAMERA });
+      return;
     }
-    cancelCinematic(); // replaces any running show (and the flyover orbit)
-    map.flyTo({
-      center: dest,
-      zoom: SINGLE_TEAM_ZOOM,
-      pitch: DEFAULT_PITCH,
+    const pin = { w: 2.875 * rem, h: 3.9 * rem };
+    const camera = frameAll(
+      [...pins, ...aways],
+      { w: frame.clientWidth, h: frame.clientHeight },
+      {
+        top: pin.h + (compact ? 0.75 : 2) * rem,
+        // Two pins of one city stand side by side at the edge.
+        right: (compact ? 2.75 : 3.5) * rem,
+        bottom: (compact ? 2 : 3.5) * rem,
+        left: (compact ? 2.75 : 3.5) * rem,
+      },
+      [...boxOf(zoomRef.current), ...boxOf(legendRef.current)],
+      pin,
+      FIT_MAX_ZOOM,
+    );
+    if (camera === null) return;
+    map.easeTo({
+      ...camera,
+      pitch: 0,
+      bearing: 0,
+      duration: animate && !reducedMotion ? 700 : 0,
       essential: false,
     });
-    if (reducedMotion) return false; // no fans, no orbit — just the fly-to
-    if (homeTeam !== undefined) {
-      celebrateFansAt(
-        dest[0],
-        dest[1],
-        homeTeam.color ?? game.home.color ?? DEFAULT_COLOR,
-      );
-    }
-    orbitRef.current?.startAfterSettled(() => !reducedMotionRef.current);
-    return false;
   };
 
-  // Imperatively ensures the arc source+layer exist (style must be loaded) and
-  // pushes the current data. Assigned inside the map effect, called from both
-  // the create effect and the arc-update effect; guards every style lookup.
+  // Frame the pins once for each set of them (a mode, a window), so data
+  // arriving within one never moves the reader's camera. It counts as done
+  // only once there was a visible map and the set itself to frame.
+  const frameKey = mode === "games" ? `games:${days}` : "stadiums";
+  const framedKeyRef = useRef<string | null>(null);
+  const settled = mode === "stadiums" || !mapQuery.isPlaceholderData;
+  const syncPins = (): void => {
+    const due =
+      framedKeyRef.current !== frameKey &&
+      settled &&
+      pins.length > 0 &&
+      mapRef.current !== null &&
+      (containerRef.current?.clientWidth ?? 0) > 0;
+    if (due) {
+      framedKeyRef.current = frameKey;
+      layerRef.current?.hideTip();
+      fitAll(false);
+    }
+    drawPins();
+  };
+  // What the once-made map calls: always the latest render's version.
+  const liveRef = useRef({ drawPins, syncPins, reducedMotion, look, travelArcs });
+  liveRef.current = { drawPins, syncPins, reducedMotion, look, travelArcs };
+
+  /** Assigned with the map: put the current look, or the routes, on it. */
+  const applyLookRef = useRef<(() => void) | null>(null);
   const syncArcsRef = useRef<(() => void) | null>(null);
 
-  // Map container only renders once we have something to plot.
-  const hasContent = teams.length > 0 || games.length > 0;
+  // The map is made once there is something to plot, and then kept: a wider
+  // window or a failed poll changes what is on it, never the map itself.
+  const readyRef = useRef(false);
+  if (teams.length > 0 || games.length > 0) readyRef.current = true;
+  const ready = readyRef.current;
 
-  // --- Effect 0: (re)build the cluster index when the pin set changes --------
-  // Only index above the threshold; below it clustering is off (index = null)
-  // and renderViewport renders every pin, exactly as before. Defined before the
-  // map effect so on mount the index exists before the map's first paint (no
-  // flash of hundreds of un-clustered pins). Rebuilding is cheap — load() is
-  // sub-millisecond for a few hundred points.
-  useEffect(() => {
-    if (clusterPoints.length > CLUSTER_MIN_MARKERS) {
-      const index = new Supercluster<ClusterPointProps, ClusterAccumProps>({
-        radius: CLUSTER_RADIUS,
-        maxZoom: CLUSTER_MAX_ZOOM,
-        map: (props) => ({ followedCount: props.followed }),
-        reduce: (acc, props) => {
-          acc.followedCount += props.followedCount;
-        },
-      });
-      index.load(clusterPoints);
-      clusterIndexRef.current = index;
-    } else {
-      clusterIndexRef.current = null;
-    }
-    // Re-render the viewport with the new (or absent) index. No-ops until the
-    // map exists (renderViewport guards a null map ref).
-    renderViewportRef.current?.(false);
-  }, [clusterPoints]);
-
-  // --- Effect 1: create the map once, when the container first mounts -------
   useEffect(() => {
     const container = containerRef.current;
-    if (container === null) return;
+    if (!ready || container === null) return;
 
-    const liveMarkers = markersRef.current;
-    const initial = markersStateRef.current;
+    const fontsLoaded = atlasFontsLoaded();
     const map = new maplibregl.Map({
       container,
-      style: STYLE_URL,
-      center: initial.length > 0 ? [initial[0].lon, initial[0].lat] : [0, 20],
-      zoom: 4,
-      pitch: DEFAULT_PITCH,
-      bearing: -10,
-      attributionControl: { compact: true },
+      style: atlasStyle(liveRef.current.look, fontsLoaded),
+      center: [0, 20],
+      zoom: 1,
+      attributionControl: { compact: false },
     });
     mapRef.current = map;
-    const removeMissingSprites = installMissingSprites(map);
-    orbitRef.current = new CameraOrbit(map);
-    cinematicRef.current = new FlightCinematic({
-      map, orbit: orbitRef.current,
+    const layer = new PinLayer(map);
+    layerRef.current = layer;
+    framedKeyRef.current = null;
+    const stopFollowingTilt = followTilt(map);
+    const orbit = new CameraOrbit(map);
+    orbitRef.current = orbit;
+    const cinematic = new FlightCinematic({
+      map,
+      orbit,
       isVisible: () => mapVisibleRef.current && !document.hidden,
-      reducedMotion: () => reducedMotionRef.current,
-      stadiumZoom: SINGLE_TEAM_ZOOM, stadiumPitch: DEFAULT_PITCH,
+      reducedMotion: () => liveRef.current.reducedMotion,
+      routeColor: () => ATLAS_COLORS[liveRef.current.look].route,
+      stadiumZoom: STADIUM_CAMERA.zoom,
+      stadiumPitch: STADIUM_CAMERA.pitch,
     });
-    // App.tsx keeps visited views mounted-but-hidden, so unmount never fires
-    // on tab switch: stop the flyover orbit when the map leaves the viewport
-    // (its rAF would otherwise keep driving a camera nobody can see), and
-    // mirror visibility into mapVisibleRef so fan crowds park their rAF
-    // loops for the same reason.
+    cinematicRef.current = cinematic;
+
+    // App.tsx keeps visited views mounted but hidden, so unmount never fires
+    // on a tab switch: every show stops when the map leaves the screen.
     const hideObserver = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         mapVisibleRef.current = entry.isIntersecting;
-        if (!entry.isIntersecting) {
-          cancelCinematic();
-          tourTimersRef.current.forEach((id) => window.clearTimeout(id));
-          tourTimersRef.current = [];
-          setTouring(false);
-        } else {
+        if (entry.isIntersecting) {
           map.resize();
+          liveRef.current.syncPins();
+        } else {
+          cancelCinematic();
+          stopTour();
         }
       }
     });
@@ -1079,289 +745,137 @@ export default function MapView() {
     const onKeyDown = () => cancelCinematic();
     map.on("movestart", onUserMove);
     map.getCanvas().addEventListener("keydown", onKeyDown);
-    hoverPopupRef.current = new maplibregl.Popup({
-      closeButton: false,
-      closeOnClick: false,
-      offset: 16,
-      maxWidth: "240px",
-      className: "sd-map-tooltip",
-    });
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
+    // Everything below adds to or repaints the live style, which may happen
+    // as soon as the style itself is in. `map.isStyleLoaded()` is a stricter
+    // question (it also waits for every tile on screen), so asking it here
+    // would drop a change made while tiles are still arriving.
+    let styleReady = false;
 
-    // Apply the persisted basemap choice (vector/satellite) to the live style.
-    // The Esri imagery layer is added/removed imperatively (never a setStyle
-    // swap), so the arcs, the 3D-building fix-ups, and the DOM markers all
-    // survive a toggle. Retries via styledata while the style is loading.
-    function applyBasemap(): void {
-      if (setSatelliteImagery(map, basemapRef.current === "satellite")) return;
-      const onStyleData = () => {
-        if (!map.isStyleLoaded()) return;
-        map.off("styledata", onStyleData);
-        setSatelliteImagery(map, basemapRef.current === "satellite");
-      };
-      map.on("styledata", onStyleData);
-    }
-    applyBasemapRef.current = applyBasemap;
-
-    map.on("load", () => {
-      // 3D buildings render OPAQUE and unshaded on purpose: a translucent
-      // fill-extrusion layer forfeits the depth fast path, and the vertical
-      // gradient adds per-fragment cost — measured during the flyover orbit:
-      // 13fps @0.85+gradient vs 26fps @1.0+flat (dense Chicago, pitch 55).
-      // The look is effectively identical at pitch.
-      if (map.getLayer("building-3d")) {
-        map.setLayoutProperty("building-3d", "visibility", "visible");
-        map.setPaintProperty("building-3d", "fill-extrusion-opacity", 1);
-        map.setPaintProperty("building-3d", "fill-extrusion-vertical-gradient", false);
-      } else if (map.getSource("openmaptiles") && !map.getLayer("sd-buildings-3d")) {
-        map.addLayer({
-          id: "sd-buildings-3d",
-          type: "fill-extrusion",
-          source: "openmaptiles",
-          "source-layer": "building",
-          minzoom: 14,
-          paint: {
-            "fill-extrusion-color": "hsl(35,8%,80%)",
-            "fill-extrusion-height": ["get", "render_height"],
-            "fill-extrusion-base": ["get", "render_min_height"],
-            "fill-extrusion-opacity": 1,
-            "fill-extrusion-vertical-gradient": false,
-          },
-        });
+    // Put the current look (theme or satellite) on the live style: imagery
+    // in or out, then every colour. Never a setStyle swap, so the routes
+    // survive it. The style.load handler covers earlier calls.
+    const applyLook = (): void => {
+      if (!styleReady) return;
+      const current = liveRef.current.look;
+      setSatelliteImagery(map, current === "satellite");
+      paintAtlas(map, current);
+      for (const layerId of [ARCS, FLIGHT_ARC]) {
+        if (map.getLayer(layerId) !== undefined) {
+          map.setPaintProperty(layerId, "line-color", ATLAS_COLORS[current].route);
+        }
       }
-      renderViewportRef.current?.(false);
-      syncArcs();
-      applyBasemap(); // style is loaded — the persisted choice applies at once
-    });
+    };
+    applyLookRef.current = applyLook;
 
-    // Ensure the arc source+layer exist (needs the style) and push the current
-    // FeatureCollection. Safe to call before the style loads — it no-ops then,
-    // and the "load" handler above calls it once the style is ready. Every
-    // getSource/getLayer is guarded since they're undefined during style swaps.
-    function syncArcs(): void {
-      if (!map.isStyleLoaded()) return;
-      const data = arcDataRef.current;
-      let source = map.getSource(ARCS_SOURCE) as
-        | maplibregl.GeoJSONSource
-        | undefined;
-      if (source === undefined) {
-        map.addSource(ARCS_SOURCE, { type: "geojson", data });
-        source = map.getSource(ARCS_SOURCE) as maplibregl.GeoJSONSource | undefined;
-      } else {
+    // Keep the routes' source and layer in step. A call before the style is
+    // in does nothing; the style.load handler makes it again.
+    const syncArcs = (): void => {
+      if (!styleReady) return;
+      const data: FeatureCollection<LineString> = liveRef.current.travelArcs;
+      const source = map.getSource(ARCS) as maplibregl.GeoJSONSource | undefined;
+      if (source !== undefined) {
         source.setData(data);
+        return;
       }
-      if (map.getLayer(ARCS_LAYER) === undefined && source !== undefined) {
-        map.addLayer({
-          id: ARCS_LAYER,
+      map.addSource(ARCS, { type: "geojson", data });
+      map.addLayer(
+        {
+          id: ARCS,
           type: "line",
-          source: ARCS_SOURCE,
-          layout: { "line-cap": "round", "line-join": "round" },
+          source: ARCS,
+          layout: { "line-join": "round" },
           paint: {
-            "line-color": ARC_COLOR,
-            "line-width": 1.5,
-            "line-opacity": 0.5,
-            "line-dasharray": [2, 2],
+            "line-color": ATLAS_COLORS[liveRef.current.look].route,
+            "line-width": 2,
+            "line-dasharray": [3, 3],
           },
-        });
-      }
-    }
+        },
+        FIRST_LABEL_LAYER,
+      );
+    };
     syncArcsRef.current = syncArcs;
 
-    function syncMarkers(current: MapMarker[]): void {
-      // Markers are DOM overlays positioned by lng/lat — they don't need the
-      // (sometimes slow/flaky) vector style loaded, so we never gate them on
-      // the "load" event. Only the 3D-buildings layer waits for the style.
-      const live = markersRef.current;
-      const next = new Set(current.map((marker) => marker.id));
-
-      for (const [id, entry] of live) {
-        if (!next.has(id)) {
-          entry.marker.remove();
-          live.delete(id);
-        }
+    map.on("style.load", () => {
+      styleReady = true;
+      applyLook();
+      syncArcs();
+      if (!fontsLoaded) {
+        void atlasFontsReady().then(() => {
+          if (mapRef.current === map) showAtlasNames(map);
+        });
       }
-
-      for (const spec of current) {
-        const existing = live.get(spec.id);
-        if (existing !== undefined) {
-          // Same id, possibly new content: refresh the KEPT marker instead of
-          // dropping the poll's payload on the floor. Recreating it is what we
-          // must avoid — that is what keeps clustering and the pulse/orbit
-          // animations smooth — so only the badge inside the stable host is
-          // swapped, and only when what it draws actually changed.
-          const update = diffKeptMarker(existing.spec, spec);
-          if (update.rebuildElement) {
-            existing.host.replaceChildren(spec.makeElement());
-          }
-          if (update.move) existing.marker.setLngLat([spec.lon, spec.lat]);
-          // The handlers below read through the entry, so this is also what
-          // makes the hover label and the side panel show current data — and
-          // the accessible name, which is signed into `sig` so a badge that
-          // now counts four games stops announcing three.
-          if (update.rebindSpec) {
-            existing.spec = spec;
-            existing.host.setAttribute("aria-label", spec.label);
-          }
-          continue;
-        }
-        // The host stays put for the marker's whole life (MapLibre owns its
-        // transform); the badge element is its single replaceable child.
-        const host = document.createElement("button");
-        host.type = "button";
-        host.className = "sd-map-pin";
-        // MapLibre only defaults the name of a marker that arrives unlabeled,
-        // so labelling the host BEFORE addTo is what keeps it off "Map marker"
-        // (it still supplies role="button", which is what this element is).
-        host.setAttribute("aria-label", spec.label);
-        host.appendChild(spec.makeElement());
-        const marker = new maplibregl.Marker({ element: host })
-          .setLngLat([spec.lon, spec.lat])
-          .addTo(map);
-        const entry: LiveMarker = { marker, host, spec };
-        host.addEventListener("mouseenter", () => {
-          hoverPopupRef.current
-            ?.setLngLat([entry.spec.lon, entry.spec.lat])
-            .setDOMContent(entry.spec.makeTooltip())
-            .addTo(map);
-        });
-        host.addEventListener("mouseleave", () => {
-          hoverPopupRef.current?.remove();
-        });
-        host.addEventListener("click", () => {
-          const active = entry.spec;
-          hoverPopupRef.current?.remove();
-          cancelCinematic();
-          stopCelebrate();
-          active.onSelect();
-          // A cluster badge drives its own camera (expand-to-zoom) in onSelect;
-          // only an individual pin flies in to street level.
-          if (!active.isCluster) {
-            map.flyTo({
-              center: [active.lon, active.lat],
-              zoom: SINGLE_TEAM_ZOOM,
-              pitch: DEFAULT_PITCH,
-              essential: false,
-            });
-            // Once the fly-in lands, ease into the slow flyover orbit around
-            // the stadium (the gate keeps reduced-motion sessions still).
-            orbitRef.current?.startAfterSettled(
-              () => !reducedMotionRef.current,
-            );
-            // If this team's game is happening (live or today), celebrate:
-            // fans stream into its stadium as the camera dives in.
-            if (active.id.startsWith("team:")) {
-              maybeCelebrateRef.current(
-                active.id.slice(5),
-                active.lon,
-                active.lat,
-              );
-            }
-          }
-        });
-        live.set(spec.id, entry);
-      }
-    }
-
-    // Re-cluster after the camera settles (pan/zoom changes which pins merge).
-    // Skip while the flight cinematic runs — it jumpTo's every frame, which
-    // would otherwise recluster 60×/sec for no benefit. The flyover orbit
-    // jumpTo's every frame too, and its bearing-only sweep never changes
-    // which pins merge.
-    map.on("moveend", () => {
-      if (cinematicRef.current?.flying) return;
-      if (orbitRef.current?.orbiting ?? false) return;
-      renderViewportRef.current?.(false);
     });
 
-    syncMarkersRef.current = syncMarkers;
-    // Plot immediately — markers don't wait for the style to finish loading.
-    renderViewportRef.current?.(false);
-    // Arcs need the style; this no-ops until "load" fires when it isn't ready.
-    syncArcs();
+    // Lay the pins out again as they come apart, in steps: a fly-in and the
+    // flight move the zoom every frame.
+    let laidOutAt = map.getZoom();
+    const layOut = () => {
+      laidOutAt = map.getZoom();
+      liveRef.current.drawPins();
+    };
+    map.on("zoom", () => {
+      if (Math.abs(map.getZoom() - laidOutAt) >= LAYOUT_ZOOM_STEP) layOut();
+    });
+    // The flight and the orbit end a move every frame; neither one changes
+    // which pins share a frame between two zoom steps.
+    map.on("moveend", () => {
+      if (!cinematic.flying && !orbit.orbiting) layOut();
+    });
+
+    // Pins are page elements placed by lng/lat, so they do not wait for the
+    // (sometimes slow) style.
+    liveRef.current.syncPins();
 
     return () => {
-      // Stop any in-flight cinematic BEFORE removing the map, so its rAFs
-      // don't fire jumpTo/getZoom on a destroyed MapLibre instance.
       hideObserver.disconnect();
-      removeMissingSprites();
+      stopFollowingTilt();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       map.getCanvas().removeEventListener("keydown", onKeyDown);
-      orbitRef.current?.stop();
-      orbitRef.current = null;
+      // Stop every show BEFORE removing the map, so its frames do not call
+      // into a destroyed MapLibre instance.
       cancelCinematic();
+      stopCelebrate();
       cinematicRef.current = null;
-      stopCelebrate(); // and any click-to-celebrate fan burst
-      for (const entry of liveMarkers.values()) entry.marker.remove();
-      liveMarkers.clear();
-      hoverPopupRef.current?.remove();
-      hoverPopupRef.current = null;
-      syncMarkersRef.current = null;
+      orbitRef.current = null;
+      layer.destroy();
+      layerRef.current = null;
       syncArcsRef.current = null;
-      applyBasemapRef.current = null;
-      // Tear down the arc layer/source before the map (guarded — the style may
-      // be mid-swap). map.remove() below disposes everything else.
-      try {
-        if (map.getLayer(ARCS_LAYER)) map.removeLayer(ARCS_LAYER);
-        if (map.getSource(ARCS_SOURCE)) map.removeSource(ARCS_SOURCE);
-      } catch {
-        // Style already gone — nothing to clean up.
-      }
+      applyLookRef.current = null;
       mapRef.current = null;
       map.remove();
     };
-  }, [hasContent, cancelCinematic, stopCelebrate]);
+  }, [ready, cancelCinematic, stopCelebrate, stopTour]);
 
-  // --- Effect 2: reconcile markers on every payload / filter / mode change --
-  // Refit only when the mode changes (incl. the first run, prevMode === null),
-  // so within-mode data refreshes never yank the user's camera.
-  const prevModeRef = useRef<MapMode | null>(null);
   useEffect(() => {
-    const refit = prevModeRef.current !== mode;
-    prevModeRef.current = mode;
-    // Switching modes swaps the whole marker set — drop any lingering hover
-    // label so a previous mode's tooltip can't hang over the new pins.
-    if (refit) hoverPopupRef.current?.remove();
-    // renderViewport re-clusters for the current camera (and frames all pins
-    // first when refit). `markers` is read fresh via markersStateRef.
-    renderViewportRef.current?.(refit);
-  }, [markers, mode]);
-
-  // --- Effect 3: repaint travel arcs on mode / payload change ----------------
-  // arcDataRef already reflects the mode (full FC in Stadiums, empty in games);
-  // syncArcs reads it and no-ops safely if the style isn't loaded yet.
+    liveRef.current.syncPins();
+  }, [pins, aways, route, selectedId, frameKey, settled]);
+  useEffect(() => {
+    applyLookRef.current?.();
+  }, [look]);
   useEffect(() => {
     syncArcsRef.current?.();
-  }, [travelArcs, mode]);
+  }, [travelArcs]);
 
-  // --- Effect 5: planes gliding along the travel arcs (Stadiums mode) --------
-  // One plane marker per arc, advancing along its great-circle samples on a
-  // staggered loop. Reduced-motion parks each plane mid-route (no animation).
-  // Plane markers are pointer-events:none so they never steal a stadium click.
+  // Planes gliding along the routes: one for each trip still ahead,
+  // advancing along its great circle on a staggered loop. Reduced motion
+  // parks each one mid-route.
   useEffect(() => {
     const map = mapRef.current;
-    // Clear any existing planes first (mode/data/motion change rebuilds them).
-    for (const plane of planesRef.current) plane.remove();
-    planesRef.current = [];
-    if (map === null || mode !== "stadiums") return;
-
-    const routes = travelArcs.features
-      .map((f) => f.geometry.coordinates as [number, number][])
-      .filter((coords) => coords.length > 1);
-    if (routes.length === 0) return;
-
-    const planes = routes.map((coords) => {
-      const { el, glyph } = createPlaneElement();
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat(coords[0])
-        .addTo(map);
-      return { coords, glyph, marker };
-    });
-    planesRef.current = planes.map((p) => p.marker);
+    if (map === null) return;
+    const planes = travelArcs.features
+      .filter((feature) => feature.properties?.flying === true)
+      .map((feature) => feature.geometry.coordinates as [number, number][])
+      .filter((coords) => coords.length > 1)
+      .map((coords) => {
+        const { el, glyph } = createRoutePlaneElement();
+        const marker = new maplibregl.Marker({ element: el }).setLngLat(coords[0]).addTo(map);
+        return { coords, glyph, marker };
+      });
+    if (planes.length === 0) return;
 
     const cleanup = () => {
       for (const p of planes) p.marker.remove();
-      planesRef.current = [];
     };
 
     if (reducedMotion) {
@@ -1411,64 +925,57 @@ export default function MapView() {
       window.clearTimeout(parkedTimer);
       cleanup();
     };
-  }, [travelArcs, mode, reducedMotion]);
+  }, [travelArcs, reducedMotion, ready]);
 
-  // (The old always-on "fans at every home venue" crowd was removed: fans now
-  // appear ONLY when you click a team whose game is happening and fly into its
-  // stadium — see celebrateFansAt + the marker click handler.)
 
-  useEffect(() => {
+  // ── Shows ───────────────────────────────────────────────────────────
+
+  // A one-shot crowd walking into a stadium: the same crowd as the flight's
+  // arrival (map/fans.ts), held here so a second one replaces the first.
+  const celebrateAt = (lon: number, lat: number, color: string): void => {
+    const map = mapRef.current;
+    if (map === null || reducedMotion) return;
+    stopCelebrate();
+    crowdRef.current = new FanCrowd({
+      map,
+      lon,
+      lat,
+      color,
+      isVisible: () => mapVisibleRef.current && !document.hidden,
+    }).start();
+  };
+
+  /** Fly a team's plane from its ground to its game; plain fly-to without motion. */
+  const flyTrip = (team: MapTeam, dest: [number, number]): void => {
+    const map = mapRef.current;
+    if (map === null) return;
+    takeCamera();
     if (reducedMotion) {
-      cancelCinematic();
-      stopCelebrate();
+      map.flyTo({ center: dest, ...STADIUM_CAMERA, essential: false });
+    } else {
+      cinematicRef.current?.start([team.lon, team.lat], dest, team.color ?? DEFAULT_COLOR);
     }
+  };
+
+  const followFlight = ({ team, game }: Trip): void => {
+    keepMapInView();
+    flyTrip(team, [game.lon, game.lat]);
+  };
+
+  // A change of preference stops whatever is moving.
+  useEffect(() => {
+    if (!reducedMotion) return;
+    cancelCinematic();
+    stopCelebrate();
   }, [reducedMotion, cancelCinematic, stopCelebrate]);
 
-  // Stop a running tour if the user leaves Stadiums mode; clear timers on
-  // unmount. (Effects must precede the early returns below.)
-  useEffect(() => {
-    if (mode !== "stadiums") {
-      if (tourTimersRef.current.length > 0) {
-        tourTimersRef.current.forEach((id) => window.clearTimeout(id));
-        tourTimersRef.current = [];
-        closeTeamDetail(); // drop any team page the tour had opened
-        setTouring(false);
-      }
-    }
-    // A mode switch swaps the whole pin set and closes the panel, so any
-    // one-shot show (flight cinematic, celebrate burst, flyover orbit) is
-    // torn down in BOTH directions — venue-panel game clicks can start them
-    // in games mode now, not just the Stadiums-mode focus flow.
-    cancelCinematic();
-    stopCelebrate();
-  }, [mode, cancelCinematic, stopCelebrate, closeTeamDetail]);
-  useEffect(
-    () => () => {
-      tourTimersRef.current.forEach((id) => window.clearTimeout(id));
-      closeTeamDetail(); // don't leave a tour's team page open after unmount
-    },
-    // closeTeamDetail is stable (provider useCallback); capture once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  // --- "Tour my teams": fly the camera between followed stadiums in turn ----
-  const stopTour = () => {
-    tourTimersRef.current.forEach((id) => window.clearTimeout(id));
-    tourTimersRef.current = [];
-    closeTeamDetail(); // dismiss any team page the tour had opened
-    setTouring(false);
-    orbitRef.current?.stop(); // the tour owns the camera now (or nobody does)
-  };
-  const startTour = () => {
+  // "Tour my teams": the camera visits each followed stadium in turn.
+  const startTour = (): void => {
     const map = mapRef.current;
-    const stops = teams.filter((t) => t.source === "followed" && hasCoords(t));
+    const stops = teams.filter((team) => team.source === "followed");
     if (map === null || stops.length === 0) return;
-    cancelCinematic();
-    stopCelebrate();
-    // Defensive: never stack a second fleet of timers on top of a running tour.
-    tourTimersRef.current.forEach((id) => window.clearTimeout(id));
-    tourTimersRef.current = [];
+    takeCamera();
+    setSelected(null);
     closeTeamDetail();
     setTouring(true);
     const at = (fn: () => void, delay: number) =>
@@ -1482,8 +989,7 @@ export default function MapView() {
         closeTeamDetail();
         map.flyTo({
           center: [team.lon, team.lat],
-          zoom: SINGLE_TEAM_ZOOM,
-          pitch: DEFAULT_PITCH,
+          ...STADIUM_CAMERA,
           bearing: TOUR_ORBIT_FROM,
           duration: reducedMotion ? 0 : TOUR_FLY_MS,
           essential: false,
@@ -1501,58 +1007,180 @@ export default function MapView() {
       }
       // 3) Open the team's page.
       at(() => openTeam(team.team_id), base + TOUR_PAGE_AT);
-      // 4) Close it before the next fly-in — and end the tour after the last.
+      // 4) Close it before the next fly-in, and end the tour after the last.
       at(() => {
         closeTeamDetail();
-        if (last) setTouring(false);
+        if (last) {
+          tourTimersRef.current = [];
+          setTouring(false);
+        }
       }, base + TOUR_PAGE_CLOSE_AT);
     });
   };
+  const startTourRef = useRef(startTour);
+  startTourRef.current = startTour;
+  const tourPendingRef = useRef(false);
+  const onTour = (): void => {
+    if (touring) {
+      stopTour();
+      orbitRef.current?.stop();
+    } else if (mode === "stadiums") {
+      startTour();
+    } else {
+      // The tour is of the stadiums: go there, then set off.
+      tourPendingRef.current = true;
+      setMode("stadiums");
+    }
+  };
 
-  // --- "Near me": fly to the closest venue to the browser's location --------
-  const flyToNearest = () => {
+  // Either change of mode swaps every pin and closes the panel, so any show
+  // ends with it; a tour ends when its stadiums leave the map.
+  useEffect(() => {
+    if (mode !== "stadiums") stopTour();
+    cancelCinematic();
+    stopCelebrate();
+    if (!tourPendingRef.current) return;
+    tourPendingRef.current = false;
+    // The tour moves the camera itself; do not frame the pins under it.
+    if (mapRef.current !== null) framedKeyRef.current = "stadiums";
+    startTourRef.current();
+  }, [mode, cancelCinematic, stopCelebrate, stopTour]);
+  useEffect(
+    () => () => {
+      tourTimersRef.current.forEach((id) => window.clearTimeout(id));
+      closeTeamDetail(); // don't leave a tour's team page open after unmount
+    },
+    // closeTeamDetail is stable (provider useCallback); capture once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // ── Picking a place ─────────────────────────────────────────────────
+
+  /** Bring the map back under the masthead when most of it is out of view. */
+  const keepMapInView = (): void => {
+    const cols = colsRef.current;
+    const frame = frameRef.current;
+    if (cols === null || frame === null) return;
+    const room = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const box = frame.getBoundingClientRect();
+    if (box.bottom > room + box.height / 2 && box.top < window.innerHeight - box.height / 2) {
+      return;
+    }
+    cols.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
+  };
+
+  // How the current selection was made, until its panel has been shown.
+  const pickedFromRef = useRef<"map" | "list" | null>(null);
+  const select = (next: Selection, from: "map" | "list"): void => {
+    pickedFromRef.current = from;
+    setSelected(next);
+  };
+  const pick = (next: Selection, from: "map" | "list"): void => {
+    takeCamera();
+    select(next, from);
+    const map = mapRef.current;
+    if (map === null) return;
+    const { lat, lon } = next.kind === "team" ? next.team : next.venue;
+    map.flyTo({ center: [lon, lat], ...STADIUM_CAMERA, essential: false });
+    // Once the fly-in lands, ease into the slow orbit around the stadium.
+    orbitRef.current?.startAfterSettled(() => !liveRef.current.reducedMotion);
+    // A game there today (or now) brings the home fans in.
+    const host =
+      next.kind === "team"
+        ? next.team
+        : (() => {
+            const game = leadGame(next.venue.games);
+            return game === undefined ? undefined : findFollowedTeamForSide(teams, game.home);
+          })();
+    const color = host === undefined ? undefined : liveTeams.get(host.team_id);
+    if (color !== undefined) celebrateAt(lon, lat, color);
+  };
+  pickRef.current = pick;
+
+  // A pick from the list takes its row away, so the keyboard follows it to
+  // the panel; a pick on the map leaves the pin focused. Either way the
+  // panel's head has to be on screen.
+  useEffect(() => {
+    const from = pickedFromRef.current;
+    pickedFromRef.current = null;
+    const panel = panelRef.current;
+    if (from === null || selectedId === null || panel === null) return;
+    if (from === "list") panel.focus({ preventScroll: true });
+    const room = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const top = panel.getBoundingClientRect().top;
+    if (top < room || top > window.innerHeight - 96) {
+      colsRef.current?.scrollIntoView({
+        block: "start",
+        behavior: liveRef.current.reducedMotion ? "auto" : "smooth",
+      });
+    }
+  }, [selectedId]);
+
+  const returnToRef = useRef<string | null>(null);
+  const closePanel = useCallback((): void => {
+    // The show belongs to the open place.
+    orbitRef.current?.stop();
+    const inside = panelRef.current?.contains(document.activeElement) ?? false;
+    setSelected((was) => {
+      returnToRef.current = inside && was !== null ? selectionId(was) : null;
+      return null;
+    });
+  }, []);
+  useEffect(() => {
+    const id = returnToRef.current;
+    if (selectedId !== null || id === null) return;
+    returnToRef.current = null;
+    const side = panelRef.current;
+    const row = side?.querySelector<HTMLElement>(`[data-pin=${JSON.stringify(id)}]`) ?? side;
+    row?.focus({ preventScroll: true });
+  }, [selectedId]);
+  // Views stay mounted behind the other tabs: Escape is this one's only
+  // while it is on screen.
+  useTopmostEsc(closePanel, selected !== null && active);
+
+  // "Near me": the closest place to the browser's location.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const goNear = ({ latitude, longitude }: GeolocationCoordinates): void => {
+    const map = mapRef.current;
+    if (map === null) return;
+    const places: { lat: number; lon: number; selection: Selection }[] =
+      mode === "games"
+        ? venueGroups.map((venue) => ({
+            lat: venue.lat, lon: venue.lon, selection: { kind: "venue", venue },
+          }))
+        : visibleTeams.map((team) => ({
+            lat: team.lat, lon: team.lon, selection: { kind: "team", team },
+          }));
+    if (places.length === 0) return;
+    const km = (place: { lat: number; lon: number }) =>
+      haversineKm(latitude, longitude, place.lat, place.lon);
+    const best = places.reduce((a, b) => (km(b) < km(a) ? b : a));
+    takeCamera();
+    map.flyTo({ center: [best.lon, best.lat], zoom: 9, pitch: pitchAt(9), essential: false });
+    select(best.selection, "map");
+  };
+  const goNearRef = useRef(goNear);
+  goNearRef.current = goNear;
+  const onNearMe = (): void => {
     if (!navigator.geolocation) {
       setGeoState("denied");
       return;
     }
     setGeoState("locating");
+    // Geolocation cannot be cancelled: its answer may come after unmount,
+    // and long after the pins it was asked about have changed.
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      (position) => {
         if (!mountedRef.current) return;
         setGeoState("idle");
-        const map = mapRef.current;
-        if (map === null) return;
-        const { latitude, longitude } = pos.coords;
-        let best: Selection | null = null;
-        let bestKm = Infinity;
-        let bestLngLat: [number, number] | null = null;
-        const consider = (
-          lat: number,
-          lon: number,
-          sel: Selection,
-        ): void => {
-          const km = haversineKm(latitude, longitude, lat, lon);
-          if (km < bestKm) {
-            bestKm = km;
-            best = sel;
-            bestLngLat = [lon, lat];
-          }
-        };
-        if (mode === "games") {
-          for (const group of venueGroups) {
-            consider(group.lat, group.lon, { kind: "venue", venue: group });
-          }
-        } else {
-          for (const team of visibleTeams) {
-            consider(team.lat, team.lon, { kind: "team", team });
-          }
-        }
-        if (best !== null && bestLngLat !== null) {
-          cancelCinematic();
-          stopCelebrate();
-          map.flyTo({ center: bestLngLat, zoom: 9, essential: false });
-          onSelectRef.current(best);
-        }
+        goNearRef.current(position.coords);
       },
       () => {
         if (mountedRef.current) setGeoState("denied");
@@ -1561,231 +1189,303 @@ export default function MapView() {
     );
   };
 
-  // --- Basemap toggle (vector ↔ satellite imagery) --------------------------
-  // Persist like the theme/ticker prefs; the effect pushes the choice to the
-  // live map (the INITIAL persisted choice is applied by the map's load
-  // handler once its style is ready — the map effect may mount after this).
+  // ── Going to a game from elsewhere (a team page's "Next match") ─────
+
+  const { target: focusTarget, clear: clearFocus } = useMapFocus();
+  // What the resolver reads: it runs from timers, not from a render.
+  const focusDataRef = useRef({ games, teams, flyTrip, celebrateAt, takeCamera });
+  focusDataRef.current = { games, teams, flyTrip, celebrateAt, takeCamera };
+  const pendingFocusRef = useRef<typeof focusTarget>(null);
+  const focusTimersRef = useRef<number[]>([]);
+  useEffect(
+    () => () => focusTimersRef.current.forEach((id) => window.clearTimeout(id)),
+    [],
+  );
+  useEffect(() => {
+    if (!focusTarget) return;
+    // Capture THIS request's target; the identity checks below stop a stale
+    // timer from an earlier request acting on a newer one (and vice versa).
+    const target = focusTarget;
+    focusTimersRef.current.forEach((id) => window.clearTimeout(id));
+    pendingFocusRef.current = target;
+    // Stadiums is where every route is, and the wider window holds the game
+    // whose venue the plane has to fly to.
+    setMode("stadiums");
+    setDays(30);
+    // The camera is about to be sent somewhere; framing would fight it.
+    if (mapRef.current !== null) framedKeyRef.current = "stadiums";
+
+    const flyTo = (center: [number, number]) =>
+      mapRef.current?.flyTo({ center, ...STADIUM_CAMERA, essential: false });
+
+    const tryResolve = (): void => {
+      if (pendingFocusRef.current !== target || mapRef.current === null) return;
+      const data = focusDataRef.current;
+      const game = data.games.find((item) => item.game_id === target.gameId);
+      if (game === undefined) return;
+      pendingFocusRef.current = null;
+      const dest: [number, number] = [game.lon, game.lat];
+      const team = data.teams.find((item) => item.team_id === target.teamId);
+      // An away game with a known home: fly the plane there, and the fans
+      // pour in on arrival. Otherwise just go there, with the home crowd.
+      if (!target.isHome && team !== undefined) {
+        data.flyTrip(team, dest);
+        return;
+      }
+      data.takeCamera();
+      flyTo(dest);
+      data.celebrateAt(dest[0], dest[1], team?.color ?? DEFAULT_COLOR);
+    };
+
+    // The game's venue is not on the map (not geocoded, or outside the
+    // window): the team's own ground instead.
+    const fallback = (): void => {
+      if (pendingFocusRef.current !== target) return;
+      pendingFocusRef.current = null;
+      const { teams: plotted, takeCamera: take } = focusDataRef.current;
+      const team = plotted.find((item) => item.team_id === target.teamId);
+      if (team === undefined || mapRef.current === null) return;
+      take();
+      flyTo([team.lon, team.lat]);
+    };
+
+    // Try a few times while the wider window loads, then fall back. The
+    // timers live in a ref so clearing the target does not cancel them.
+    focusTimersRef.current = [
+      window.setTimeout(tryResolve, 400),
+      window.setTimeout(tryResolve, 1100),
+      window.setTimeout(tryResolve, 2200),
+      window.setTimeout(fallback, 3400),
+    ];
+    clearFocus();
+  }, [focusTarget, clearFocus]);
+
+  // ── The page ────────────────────────────────────────────────────────
+
   const onBasemapChange = (next: BasemapId): void => {
     setBasemap(next);
     writeBasemap(next);
   };
-  useEffect(() => {
-    applyBasemapRef.current?.();
-  }, [basemap]);
+  const known = mapQuery.data !== undefined;
+  const tallies: Tally[] = useMemo(() => {
+    // Not loaded is not zero.
+    if (!known) return [];
+    const tally = (value: string, count: number, noun: string): Tally => ({
+      value,
+      noun: count === 1 ? noun : `${noun}s`,
+    });
+    if (mode === "games") {
+      return [
+        tally(String(venueGroups.length), venueGroups.length, "venue"),
+        tally(String(visibleGames.length), visibleGames.length, "game"),
+      ];
+    }
+    const all = teams.length;
+    return [
+      tally(
+        visibleTeams.length === all ? String(all) : `${visibleTeams.length} of ${all}`,
+        all,
+        "stadium",
+      ),
+    ];
+  }, [known, mode, venueGroups, visibleGames, visibleTeams, teams]);
 
-  // Full-page error ONLY when there is nothing to show. TanStack Query keeps
-  // the last payload across a failed refetch, so taking the view over here
-  // would unmount the container out from under a perfectly good map — and
-  // since the create effect keys on `hasContent` (which a failed poll doesn't
-  // change), nothing would ever rebuild it. A blip therefore degrades to a
-  // banner over the live map, exactly like TodayView's stale scores.
-  if (mapQuery.isError && !mapQuery.data) {
-    return (
-      <MapFrame>
-        <p className="px-6 text-center text-sm text-red-400">
-          Failed to load the map: {mapQuery.error?.message ?? "unknown error"}
-        </p>
-      </MapFrame>
-    );
-  }
+  const { data, error, isError, isPending, isPlaceholderData, refetch } = mapQuery;
+  const retry = () => void refetch();
+  const message = ((): ReactNode => {
+    // A failed poll keeps the last payload, and the map with it: that is the
+    // banner's business. This is a failure with nothing to show.
+    if (data === undefined && isError) {
+      return (
+        <MapMessage alert onRetry={retry}>
+          The map could not be loaded: {error?.message ?? "unknown error"}
+        </MapMessage>
+      );
+    }
+    if (isPending) return <MapMessage>Loading the map…</MapMessage>;
+    if (teams.length === 0 && games.length === 0) {
+      return (
+        <MapMessage headline="No locations yet">
+          Venues are located in the background. Your teams' stadiums and the venues of
+          their next games appear here once they are found.
+        </MapMessage>
+      );
+    }
+    if (mode === "games" && games.length === 0 && !isPlaceholderData) {
+      return (
+        <MapMessage>
+          No games in the next {plural(days, "day")}. Try a wider window.
+        </MapMessage>
+      );
+    }
+    return null;
+  })();
 
-  if (mapQuery.isPending) {
-    return (
-      <MapFrame>
-        <p className="text-sm text-zinc-500">Loading stadium map…</p>
-      </MapFrame>
-    );
-  }
-
-  if (!hasContent) {
-    return (
-      <MapFrame>
-        <div className="max-w-md px-6 text-center">
-          <p className="text-sm font-medium text-zinc-300">No locations yet</p>
-          <p className="mt-1 text-sm text-zinc-500">
-            Venue coordinates are resolved in the background. Once your followed
-            teams' stadiums (and upcoming-game venues) are geocoded they'll
-            appear here in 3D.
-          </p>
-        </div>
-      </MapFrame>
-    );
-  }
-
-  const noGamesInWindow = mode === "games" && games.length === 0;
-  // A failed poll on top of cached data: the map keeps running, the banner
-  // says the pins may be behind.
-  const stale = mapQuery.isError;
+  const showTeamPage = (team: MapTeam): void => {
+    orbitRef.current?.stop();
+    if (team.source === "followed") openTeam(team.team_id);
+    else openNation(team.league_id, team.name);
+  };
+  // With nothing to list and no trip to show, the map takes the whole width.
+  const listed = mode === "games" ? venueGroups.length : visibleTeams.length;
+  const bare = !isPending && shown === null && trip === null && listed === 0;
+  const panelLabel =
+    shown === null ? undefined : shown.kind === "venue" ? "Selected venue" : "Selected stadium";
 
   return (
-    <div className="flex flex-col gap-2">
-      {stale && (
+    <div className="flex flex-col gap-7">
+      {isError && data !== undefined && (
         <StaleBanner
           message="Connection lost — showing the last loaded map."
-          onRetry={() => void mapQuery.refetch()}
+          onRetry={retry}
         />
       )}
-      <div className="relative">
-        <div
-          ref={containerRef}
-          className="h-[calc(100dvh-var(--bs-masthead-h)-7.5rem)] min-h-[420px] w-full overflow-hidden rounded-lg border border-zinc-800"
-        />
+      <MapHeader
+        mode={mode}
+        onMode={setMode}
+        days={days}
+        onDays={setDays}
+        canTour={teams.some((team) => team.source === "followed")}
+        touring={touring}
+        onTour={onTour}
+        geo={geoState}
+        onNearMe={onNearMe}
+        tallies={tallies}
+      />
 
-        {/* ALL map controls float INSIDE the map box (top-left): mode toggle,
-            tour, "Near me", the upcoming-window dropdown (games mode), the live
-            count, the competition filter, and the hover/click hint. The wrapper
-            is pointer-events-none so the map still drags between the cards; each
-            card re-enables its own pointer events. */}
-        <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[min(26rem,calc(100%-1.5rem))] flex-col gap-1.5">
-          <div className="pointer-events-auto flex flex-col gap-1.5 rounded-md border border-zinc-700 bg-zinc-950/90 p-1.5 backdrop-blur-sm">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ModeToggle mode={mode} onChange={setMode} />
-              <BasemapToggle value={basemap} onChange={onBasemapChange} />
-
-              {mode === "stadiums" && legend.hasFollowed && (
-                <button
-                  type="button"
-                  onClick={() => (touring ? stopTour() : startTour())}
-                  aria-pressed={touring}
-                  title="Fly the camera between your teams' stadiums"
-                  className={
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition " +
-                    (touring
-                      ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
-                      : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200")
-                  }
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="12" height="14" rx="3"/><path d="m15 9 6-3v12l-6-3z"/></svg>
-                  {touring ? "Stop tour" : "Tour my teams"}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={flyToNearest}
-                disabled={geoState === "locating"}
-                title="Fly to the closest venue to your location"
-                className={
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition " +
-                  (geoState === "denied"
-                    ? "border-zinc-800 bg-zinc-900 text-zinc-500"
-                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200")
+      <div className="sd-map-page">
+        <div ref={colsRef} className={"sd-map-cols" + (bare ? " is-bare" : "")}>
+          <section
+            aria-label={mode === "games" ? "Venue map" : "Stadium map"}
+            className="sd-map-main"
+          >
+            <SectionHead
+              title={mode === "games" ? "Venue map" : "Stadium map"}
+              note={
+                compact
+                  ? undefined
+                  : mode === "games"
+                    ? "Where your teams play next"
+                    : "Where your teams play at home"
+              }
+              aside={<BasemapChoice value={basemap} onChange={onBasemapChange} />}
+              asideAlign="start"
+            />
+            {sources.competitions.length > 0 && (
+              <MapFilters
+                mine={
+                  sources.mine
+                    ? {
+                        shown: !followedHidden,
+                        onToggle: () => setFollowedHidden((hidden) => !hidden),
+                      }
+                    : null
                 }
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
-                {geoState === "locating"
-                  ? "Locating…"
-                  : geoState === "denied"
-                    ? "Location off"
-                    : "Near me"}
-              </button>
+                competitions={sources.competitions}
+                hidden={hiddenComps}
+                onToggle={(id) =>
+                  setHiddenComps((was) => {
+                    const next = new Set(was);
+                    if (!next.delete(id)) next.add(id);
+                    return next;
+                  })
+                }
+                groups={sources.groups}
+                group={activeGroup}
+                onGroup={setActiveGroup}
+              />
+            )}
+            <div
+              ref={frameRef}
+              aria-busy={isPending || isPlaceholderData}
+              className={"sd-map-frame" + (compact ? " is-compact" : "")}
+            >
+              <div ref={containerRef} className="sd-map-gl" />
+              {ready && (
+                <>
+                  <ZoomStack
+                    ref={zoomRef}
+                    onZoom={(way, event) => {
+                      // Marked as the reader's own move, which is what ends a
+                      // show and lets the camera's tilt follow the zoom.
+                      const by = { originalEvent: event.nativeEvent };
+                      const how = { duration: reducedMotion ? 0 : 300 };
+                      if (way > 0) mapRef.current?.zoomIn(how, by);
+                      else mapRef.current?.zoomOut(how, by);
+                    }}
+                    onFitAll={() => {
+                      takeCamera();
+                      fitAll(true);
+                    }}
+                  />
+                  <Legend
+                    ref={legendRef}
+                    mode={mode}
+                    compact={compact}
+                    color={trip?.team.color ?? followedTeams?.[0]?.color ?? null}
+                  />
+                </>
+              )}
+              {message}
+            </div>
+          </section>
 
-              {mode === "games" && (
-                <Select
-                  ariaLabel="Upcoming window"
-                  value={String(days)}
-                  onChange={(id) => setDays(Number(id))}
-                  options={DAY_WINDOW_OPTIONS}
+          <div className="sd-map-side" hidden={bare}>
+            <section
+              ref={panelRef}
+              tabIndex={-1}
+              aria-label={panelLabel}
+              className={
+                "sd-map-panel" + (mode === "games" && trip !== null ? " is-filling" : "")
+              }
+            >
+              {shown === null ? (
+                <VenueList
+                  mode={mode}
+                  venues={venueGroups}
+                  stadiums={visibleTeams}
+                  kit={kit}
+                  onPickVenue={(venue) => pick({ kind: "venue", venue }, "list")}
+                  onPickStadium={(team) => pick({ kind: "team", team }, "list")}
+                />
+              ) : shown.kind === "venue" ? (
+                <VenuePanel
+                  key={shown.venue.key}
+                  venue={shown.venue}
+                  home={homeTeamOf(shown.venue, teams)}
+                  kit={kit}
+                  onClose={closePanel}
+                  onOpenGame={setOpenGameId}
+                />
+              ) : (
+                <StadiumPanel
+                  key={shown.team.team_id}
+                  team={shown.team}
+                  games={stadiumGames}
+                  kit={kit}
+                  onClose={closePanel}
+                  onOpenGame={setOpenGameId}
+                  onOpenTeam={() => showTeamPage(shown.team)}
                 />
               )}
-
-              <span className="rounded-full border border-zinc-700 bg-zinc-800/70 px-2.5 py-0.5 text-xs text-zinc-200">
-                {mode === "games" ? (
-                  <>
-                    {visibleGames.length}{" "}
-                    {visibleGames.length === 1 ? "game" : "games"}
-                    {venueGroups.length > 0
-                      ? ` · ${venueGroups.length} ${
-                          venueGroups.length === 1 ? "venue" : "venues"
-                        }`
-                      : ""}
-                  </>
-                ) : (
-                  <>
-                    {visibleTeams.length}
-                    {visibleTeams.length !== teams.length
-                      ? ` of ${teams.length}`
-                      : ""}{" "}
-                    {teams.length === 1 ? "stadium" : "stadiums"}
-                  </>
-                )}
-              </span>
-            </div>
-
-            {legend.competitions.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {legend.hasFollowed && (
-                  <FilterChip
-                    label="Your teams"
-                    dotColor={DEFAULT_COLOR}
-                    active={!followedHidden}
-                    onClick={() => setFollowedHidden((hidden) => !hidden)}
-                  />
-                )}
-                {legend.competitions.map((comp) => (
-                  <FilterChip
-                    key={comp.id}
-                    label={comp.name}
-                    dotColor={COMPETITION_RING}
-                    active={!hiddenComps.has(comp.id)}
-                    onClick={() =>
-                      setHiddenComps((prev) => {
-                        const nextSet = new Set(prev);
-                        if (nextSet.has(comp.id)) nextSet.delete(comp.id);
-                        else nextSet.add(comp.id);
-                        return nextSet;
-                      })
-                    }
-                  />
-                ))}
-                {groups.length > 1 && (
-                  <Select
-                    ariaLabel="Filter by group"
-                    value={activeGroup ?? ALL_GROUPS}
-                    onChange={(id) => setActiveGroup(id === ALL_GROUPS ? null : id)}
-                    options={[
-                      { id: ALL_GROUPS, label: "All groups" },
-                      ...groups.map(
-                        (group): SelectOption => ({ id: group, label: group }),
-                      ),
-                    ]}
-                  />
-                )}
-              </div>
+            </section>
+            {trip !== null && (
+              <TravelPanel
+                trips={offered}
+                trip={trip}
+                units={units}
+                kit={kit}
+                onChoose={setTripTeam}
+                onFollow={() => followFlight(trip)}
+              />
             )}
           </div>
-
-          <span className="pointer-events-none w-fit rounded-md bg-zinc-900/75 px-2 py-0.5 text-[11px] text-zinc-300 shadow backdrop-blur-sm">
-            Hover a dot for details · click to fly in
-          </span>
         </div>
-        {noGamesInWindow && (
-          <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
-            <span className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-300 shadow-lg">
-              No games in the next {days} {days === 1 ? "day" : "days"} — try a
-              wider window.
-            </span>
-          </div>
-        )}
       </div>
 
-      <MapTeamPanel
-        team={livePinned?.kind === "team" ? livePinned.team : null}
-        leagueNames={leagueNames}
-        matchesByVenue={matchesByVenue}
-        travel={
-          livePinned?.kind === "team"
-            ? travelByTeam.get(livePinned.team.team_id) ?? null
-            : null
-        }
-        onClose={() => setSelected(null)}
-      />
-      <MapVenueGamesPanel
-        venue={livePinned?.kind === "venue" ? livePinned.venue : null}
-        leagueNames={leagueNames}
-        onClose={() => setSelected(null)}
-        onGameClick={onVenueGameClick}
-      />
+      {openGameId !== null && (
+        <GameDetailModal gameId={openGameId} onClose={() => setOpenGameId(null)} />
+      )}
     </div>
   );
 }

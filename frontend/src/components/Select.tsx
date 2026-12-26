@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { ChevronDown, TeamBlock } from "./bs";
 
@@ -52,6 +59,8 @@ export default function Select({
   ariaLabel,
   size = "md",
   placeholder,
+  icon,
+  fill = false,
 }: {
   options: readonly SelectOption[];
   value: string | undefined;
@@ -64,6 +73,10 @@ export default function Select({
    * first option stands as the current one, as it always has.
    */
   placeholder?: string;
+  /** Drawn before the choice, for a choice whose words need a hint. */
+  icon?: ReactNode;
+  /** The trigger takes the whole width it is given instead of hugging its label. */
+  fill?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<Placement>({
@@ -186,8 +199,12 @@ export default function Select({
     // Two boxes. The outer one is what a layout sizes, and a column stretches
     // it to its own width; the inner one hugs the trigger, so the list is
     // measured from the trigger and not from however wide the column is.
-    <div ref={ref} className="inline-block max-w-full">
-      <div className="relative inline-block max-w-full align-top">
+    <div ref={ref} className={fill ? "block" : "inline-block max-w-full"}>
+      <div
+        className={
+          "relative max-w-full align-top " + (fill ? "block" : "inline-block")
+        }
+      >
         <button
           ref={triggerRef}
           type="button"
@@ -199,6 +216,9 @@ export default function Select({
           aria-describedby={ariaLabel === undefined ? undefined : valueId}
           className={
             "bs-btn max-w-full " +
+            (fill ? "w-full " : "") +
+            // A team's name starts where its block does, in a wide trigger too.
+            (fill && isTeam(current) ? "justify-start " : "") +
             (large
               ? "bs-btn--lg"
               : // The mockup's 44px picker: tighter than a plain button, and
@@ -208,8 +228,15 @@ export default function Select({
                 : "gap-2 pl-3.5 pr-2.5")
           }
         >
+          {icon}
           {!unchosen && <OptionMark option={current} />}
-          <span id={valueId} className="min-w-0 max-w-[16rem] truncate">
+          <span
+            id={valueId}
+            className={
+              "min-w-0 max-w-[16rem] truncate" +
+              (fill && isTeam(current) ? " mr-auto" : "")
+            }
+          >
             {unchosen ? placeholder : current.label}
           </span>
           <ChevronDown size={large ? 20 : 16} />

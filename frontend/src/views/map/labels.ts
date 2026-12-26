@@ -9,19 +9,17 @@
  * single venue indistinguishable from a cluster hiding four.
  *
  * Each kind therefore names itself from the data it already draws: what it is,
- * where it is, and the state the badge encodes visually (the today pulse, the
- * in-transit plane badge, a cluster's "your teams are in here" ring). A cluster
+ * where it is, and the state the badge encodes visually (when they play, the
+ * in-transit plane badge, a cluster's "your teams are in here" square). A cluster
  * is deliberately NOT named like a place — it is a count and the action that
  * opens it. The fuller story (next match, scores, the fixture list) stays in
  * the hover label and the side panel: an accessible name is announced every
  * time the pin is reached, so it has to stay short.
  */
 import type { MapTeam } from "../../types";
-import type { MapVenueGroup } from "../../components/MapVenueGamesPanel";
-import { abbreviateCount, type MapMode } from "./markers";
-
-/** Spoken form of the `.sd-map-marker-today` pulse ring, shared by both pins. */
-const TODAY = "playing today";
+import { abbreviateCount } from "./markers";
+import { leadGame, matchup, plural, venueParts, whenTag, type MapMode } from "./model";
+import type { MapVenueGroup } from "./travel";
 
 /**
  * Name a team/stadium pin — the club and the ground it stands on, since one
@@ -34,32 +32,35 @@ export function teamMarkerLabel(
   inTransit = false,
 ): string {
   const parts = [team.venue ? `${team.name}, ${team.venue}` : team.name];
-  if (highlightToday) parts.push(TODAY);
-  // The corner plane badge — same wording as the badge's own title text.
+  if (highlightToday) parts.push("playing today");
+  // The corner plane badge.
   if (inTransit) parts.push("traveling to an away game");
   return parts.join(", ");
 }
 
 /**
- * Name a game-venue pin. The badge shows only a number, so the name has to
- * supply both the place and what that number counts.
+ * Name a game-venue pin. It shows the home side's code and when they play,
+ * so the name says the place, who plays there and when; further games are
+ * a count.
  */
-export function venueMarkerLabel(
-  group: MapVenueGroup,
-  highlightToday: boolean,
-): string {
-  const count = group.games.length;
-  // Same fallback the hover label uses for a venue the upstream never named.
-  const parts = [
-    `${group.venue ?? "Venue"}, ${count} upcoming ${count === 1 ? "game" : "games"}`,
-  ];
-  if (highlightToday) parts.push(TODAY);
+export function venueMarkerLabel(group: MapVenueGroup, now: Date): string {
+  // Same fallback the panel uses for a venue the upstream never named.
+  const parts = [venueParts(group.venue).title];
+  const game = leadGame(group.games);
+  if (game !== undefined) {
+    const tag = whenTag(game, now);
+    parts.push(matchup(game));
+    if (tag.kind === "live") parts.push("live now");
+    else if (tag.kind === "today") parts.push(`today at ${tag.text}`);
+    else parts.push(tag.text);
+  }
+  if (group.games.length > 1) parts.push(plural(group.games.length, "game"));
   return parts.join(", ");
 }
 
 /**
  * Name a cluster badge: how many pins it collapses, whether any of them are
- * the user's own (what the amber ring says), and what clicking does. The count
+ * the user's own (what the orange square says), and what clicking does. The count
  * is abbreviated exactly as the badge prints it, so the visible label stays
  * inside the accessible name.
  */

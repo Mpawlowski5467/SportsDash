@@ -3,11 +3,10 @@
  *
  * Satellite mode underlays Esri World Imagery raster tiles — keyless, no
  * token, so it fits the project's no-API-keys rule — BELOW the vector
- * layers, so roads, labels, and the 3D buildings keep drawing on top. The
- * layer is added/removed imperatively on the live style instead of swapping
- * styles with map.setStyle(): the current init hands MapLibre a style URL
- * (it never fetches the style JSON itself), and a setStyle swap would tear
- * down the GeoJSON travel arcs and the 3D-building fix-ups for no benefit.
+ * layers, so roads, labels, and the 3D buildings keep drawing on top (the
+ * atlas clears its own land and water fills for it, see atlas.ts). The layer
+ * is added/removed imperatively on the live style instead of swapping styles
+ * with map.setStyle(), which would tear down the GeoJSON travel arcs.
  * The choice persists to localStorage, same pattern as the theme/ticker
  * prefs (see lib/theme.ts, lib/useTicker.ts).
  */
@@ -54,14 +53,12 @@ const ESRI_ATTRIBUTION = "Esri, Maxar, Earthstar Geographics";
  * directly above the style's background layer (below every vector layer) so
  * roads/labels/extrusions keep drawing on top, and removed outright in vector
  * mode so no imagery requests run in the background and the Esri attribution
- * leaves the corner control. Returns false when the style isn't loaded yet
- * (the caller retries once it settles); no-ops (true) when the live state
- * already matches.
+ * leaves the corner control. The style must have loaded (`style.load`); no-ops
+ * when the live state already matches.
  */
-export function setSatelliteImagery(map: MaplibreMap, on: boolean): boolean {
-  if (!map.isStyleLoaded()) return false;
+export function setSatelliteImagery(map: MaplibreMap, on: boolean): void {
   const present = map.getLayer(SATELLITE_LAYER) !== undefined;
-  if (on === present) return true;
+  if (on === present) return;
   if (on) {
     if (map.getSource(SATELLITE_SOURCE) === undefined) {
       map.addSource(SATELLITE_SOURCE, {
@@ -90,5 +87,4 @@ export function setSatelliteImagery(map: MaplibreMap, on: boolean): boolean {
       map.removeSource(SATELLITE_SOURCE);
     }
   }
-  return true;
 }

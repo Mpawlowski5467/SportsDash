@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { clusterMarkerLabel, teamMarkerLabel, venueMarkerLabel } from "./labels";
 import type { MapGame, MapTeam } from "../../types";
-import type { MapVenueGroup } from "../../components/MapVenueGamesPanel";
+import type { MapVenueGroup } from "./travel";
 
 function makeTeam(overrides: Partial<MapTeam>): MapTeam {
   return {
@@ -106,7 +106,7 @@ describe("teamMarkerLabel", () => {
     expect(teamMarkerLabel(makeTeam({ venue: null }), false)).toBe("Harbor Herons");
   });
 
-  it("speaks the today pulse and the in-transit plane badge", () => {
+  it("speaks the tag of a day it plays and the in-transit plane badge", () => {
     expect(teamMarkerLabel(makeTeam({}), true)).toBe(
       "Harbor Herons, Heron Park, playing today",
     );
@@ -117,19 +117,29 @@ describe("teamMarkerLabel", () => {
 });
 
 describe("venueMarkerLabel", () => {
-  it("supplies the place and what the badge's number counts", () => {
-    const group = makeGroup({ games: [makeGame("test:g1"), makeGame("test:g2")] });
-    expect(venueMarkerLabel(group, false)).toBe("Heron Park, 2 upcoming games");
+  // TZ is America/New_York: the afternoon game is later the same day.
+  const now = new Date("2026-07-27T14:00:00Z");
+  const at = (start_time: string, phase: MapGame["phase"] = "scheduled") =>
+    venueMarkerLabel(makeGroup({ games: [{ ...makeGame("test:g1"), start_time, phase }] }), now);
+
+  it("supplies the place, who plays there and when", () => {
+    expect(at("2026-07-27T18:00:00Z")).toBe(
+      "Heron Park, Alpine Auks at Harbor Herons, today at 2:00 PM",
+    );
+    expect(at("2026-07-29T18:00:00Z")).toBe("Heron Park, Alpine Auks at Harbor Herons, Wed");
+    expect(at("2026-07-27T13:00:00Z", "in_progress")).toBe(
+      "Heron Park, Alpine Auks at Harbor Herons, live now",
+    );
   });
 
-  it("says game, not games, for a lone fixture", () => {
-    expect(venueMarkerLabel(makeGroup({}), false)).toBe("Heron Park, 1 upcoming game");
+  it("counts the games only when there is more than one", () => {
+    const group = makeGroup({ games: [makeGame("test:g1"), makeGame("test:g2")] });
+    expect(venueMarkerLabel(group, now)).toMatch(/, 2 games$/);
+    expect(venueMarkerLabel(makeGroup({}), now)).not.toMatch(/1 game/);
   });
 
   it("keeps naming an unnamed venue", () => {
-    expect(venueMarkerLabel(makeGroup({ venue: null }), true)).toBe(
-      "Venue, 1 upcoming game, playing today",
-    );
+    expect(venueMarkerLabel(makeGroup({ venue: null }), now)).toMatch(/^Venue, /);
   });
 });
 
@@ -143,7 +153,7 @@ describe("clusterMarkerLabel", () => {
     expect(clusterMarkerLabel(1, false, "games")).toBe("1 venue, zoom in");
   });
 
-  it("says what the amber ring says", () => {
+  it("says what the orange square says", () => {
     expect(clusterMarkerLabel(9, true, "stadiums")).toBe(
       "9 stadiums, including teams you follow, zoom in",
     );
@@ -157,7 +167,7 @@ describe("clusterMarkerLabel", () => {
   it("never reads like a single venue's pin", () => {
     const group = makeGroup({ games: [makeGame("test:g1"), makeGame("test:g2")] });
     expect(clusterMarkerLabel(2, false, "games")).not.toBe(
-      venueMarkerLabel(group, false),
+      venueMarkerLabel(group, new Date("2026-07-27T14:00:00Z")),
     );
   });
 });

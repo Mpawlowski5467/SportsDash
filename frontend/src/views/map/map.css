@@ -1,40 +1,463 @@
-/* Map-view chrome: marker/cluster/tooltip skins and the plane/fan
-   animation glyphs. Extracted from MapView.tsx's inline <style> block. */
+/* The Map: the pins and their callouts, the controls over the map, and the
+   plane and crowd of the flight show. Sizes are rem so the kiosk scale
+   reaches them (markers.ts lays the pins out in the same rem), rule weights
+   px. Colours are the theme's tokens, so a change of theme repaints a pin
+   that is already on the map. */
 
-.sd-map-marker img { pointer-events: none; }
-.sd-map-pin { padding: 0; border: 0; background: transparent; border-radius: 999px; cursor: pointer; }
-.sd-map-pin:focus-visible { outline: 3px solid #fbbf24; outline-offset: 4px; }
-.sd-map-cluster { transition: transform 0.12s ease; }
-.sd-map-cluster:hover { transform: scale(1.08); }
-@media (prefers-reduced-motion: reduce) {
-  .sd-map-cluster { transition: none; }
+/* ── Page ──────────────────────────────────────────────────────────────── */
+
+.sd-map-page { container-type: inline-size; }
+.sd-map-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem 1.75rem;
 }
+.sd-map-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+.sd-map-side[hidden] { display: none; }
+.sd-map-side .bs-section-head { flex-wrap: nowrap; }
+.sd-map-side .bs-section-head__main { flex-wrap: nowrap; }
+.sd-map-side .bs-tab { white-space: nowrap; }
+.sd-map-panel { display: flex; flex-direction: column; }
+/* Focused by script, when a pick or a close moves the keyboard here. */
+.sd-map-panel:focus { outline: none; box-shadow: none; }
+.sd-map-frame {
+  position: relative;
+  height: 26rem;
+  overflow: hidden;
+  border: 1px solid var(--bs-ink);
+  background: var(--bs-tint);
+}
+.sd-map-frame > .sd-map-gl { position: absolute; inset: 0; isolation: isolate; }
+/* MapLibre sets its own face on everything it holds, our callouts included. */
+.sd-map-frame .maplibregl-map { font-family: var(--font-sans); }
+
+/* Two columns once there is room for a map beside a panel. The map stays in
+   view when the panels are the taller side; when they are the shorter one,
+   the first of them fills the height so the travel panel meets the map's
+   foot. */
+@container (min-width: 58rem) {
+  .sd-map-cols:not(.is-bare) { grid-template-columns: minmax(0, 1fr) 22.5rem; }
+  .sd-map-main {
+    position: sticky;
+    top: calc(var(--bs-masthead-h) + 2.75rem + 1px + 1rem);
+    align-self: start;
+  }
+  .sd-map-frame {
+    height: clamp(30rem, calc(100dvh - var(--bs-masthead-h) - 15rem), 49.5rem);
+  }
+  /* The league filters take their row from the map, not from the page. */
+  .sd-map-filters + .sd-map-frame {
+    height: clamp(27rem, calc(100dvh - var(--bs-masthead-h) - 18.4rem), 46.1rem);
+  }
+  .sd-map-panel.is-filling { flex: 1 0 auto; }
+  .sd-map-panel.is-filling > .bs-sheet { flex: 1 0 auto; }
+}
+
+/* ── Page head ─────────────────────────────────────────────────────────── */
+
+.sd-map-modes > * { padding-inline: 0.875rem; }
+.sd-map-tool { padding-inline: 0.875rem; }
+@media (max-width: 639.98px) {
+  .sd-map-modes > * { padding-inline: 0.4rem; }
+  .sd-map-tool { width: 2.75rem; padding: 0; }
+  /* An icon alone, until it has something to say ("Location off"). */
+  .sd-map-tool.is-saying { width: auto; padding: 0 0.75rem; }
+  .sd-map-tool:not(.is-saying) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.sd-map-tally {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0 0 0 0.25rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--bs-ink);
+  font: 600 1rem/1 var(--font-condensed);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--bs-ink-2);
+}
+.sd-map-tally b {
+  font-size: 2.5rem;
+  line-height: 0.85;
+  letter-spacing: 0;
+  color: var(--bs-ink);
+}
+/* On a line of its own the tally has nothing to be divided from. */
+@media (max-width: 1023.98px) {
+  .sd-map-tally { margin-left: 0; padding-left: 0; border: 0; }
+}
+@media (max-width: 639.98px) {
+  .sd-map-tally {
+    width: 100%;
+    margin: 0.25rem 0 0;
+    padding: 0;
+    border: 0;
+    font-size: 0.875rem;
+  }
+  .sd-map-tally b { font-size: 1.375rem; }
+}
+
+.sd-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.125rem;
+  padding: 0 0.125rem;
+  border: 0;
+  background: none;
+  color: var(--bs-ink-2);
+  cursor: pointer;
+}
+.sd-chip > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--bs-muted);
+  font: 600 0.875rem/1.35 var(--font-condensed);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.sd-chip:hover > span { background: var(--bs-hover); }
+.sd-chip[aria-pressed="true"] > span {
+  border-color: var(--bs-ink);
+  background: var(--bs-sheet);
+  color: var(--bs-ink);
+  font-weight: 700;
+}
+.sd-chip i { width: 0.5rem; height: 0.5rem; background: currentColor; }
+/* A finger gets the 44px the drawing leaves out. */
+@media (pointer: coarse) {
+  .sd-chip { position: relative; }
+  .sd-chip::after { content: ""; position: absolute; inset: -0.3125rem 0; }
+}
+
+/* ── Over the map ──────────────────────────────────────────────────────── */
+
+.sd-map-zoom, .sd-map-legend { position: absolute; z-index: 5; }
+.sd-map-zoom { right: 0.75rem; top: 0.75rem; width: 2.75rem; }
+.sd-map-zoom button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+  color: var(--bs-ink);
+  font: 700 0.8125rem/1.05 var(--font-condensed);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sd-map-zoom button + button { border-top: 0; }
+.sd-map-zoom button:hover, .sd-map-legend button:hover { background: var(--bs-hover); }
+.sd-map-zoom button:focus-visible, .sd-map-legend button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -6px;
+  box-shadow: none;
+}
+.sd-map-legend {
+  right: 0.75rem;
+  bottom: 0.75rem;
+  width: 12rem;
+  border: 1px solid var(--bs-ink);
+  border-top-width: 3px;
+  background: var(--bs-sheet);
+}
+.sd-map-legend__title {
+  margin: 0;
+  padding: 0.3rem 0.625rem 0.25rem;
+  font: 700 0.875rem/1.2 var(--font-condensed);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.sd-map-legend ul { margin: 0; padding: 0; list-style: none; }
+.sd-map-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.625rem;
+  border-top: 1px solid var(--bs-hair);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.sd-map-legend li > span { flex: none; display: inline-flex; justify-content: center; width: 2.6rem; }
+.sd-map-legend .sd-pin__tag { min-width: 2.4rem; height: 1.0625rem; border: 1px solid var(--bs-ink); }
+.sd-map-legend.is-compact {
+  inset: 0.75rem auto auto 0.75rem;
+  width: auto;
+  border: 0;
+  background: none;
+}
+.sd-map-legend.is-compact button {
+  display: block;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+  color: var(--bs-ink);
+  font: 700 0.9375rem/1 var(--font-condensed);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sd-map-legend.is-compact ul {
+  width: 12rem;
+  margin-top: -2px;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+}
+.sd-map-legend.is-compact li:first-child { border-top: 0; }
+.sd-key-block {
+  width: 0.875rem;
+  height: 0.75rem;
+  background: var(--sd-key-color, var(--bs-muted));
+  outline: 2px solid var(--bs-ink);
+}
+.sd-key-block.is-away { outline-style: dashed; outline-offset: 2px; }
+.sd-key-block.is-quiet { background: var(--bs-tint); outline: 1px solid var(--bs-muted); }
+.sd-key-route { width: 2.25rem; border-top: 2px dashed var(--bs-ink); }
+
+.sd-map-message {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  pointer-events: none;
+}
+.sd-map-message > * { max-width: 26rem; pointer-events: auto; }
+
+/* The map credits: MapLibre's own line, moved left and set on the sheet. */
+.sd-map-frame .maplibregl-ctrl-bottom-right { right: auto; left: 0; z-index: 1003; }
+.sd-map-frame .maplibregl-ctrl-attrib {
+  margin: 0;
+  padding: 0.1rem 0.4rem;
+  background: var(--bs-sheet);
+  color: var(--bs-ink-2);
+  font: 500 0.6875rem/1.3 var(--font-sans);
+}
+.sd-map-frame .maplibregl-ctrl-attrib a { color: var(--bs-ink-2); }
+
+/* ── Pins ──────────────────────────────────────────────────────────────── */
+
+/* A stand is the MapLibre marker: a stem on the ground point under a row of
+   pins. Only the pins take the pointer; the map drags between them. */
+.sd-stand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  /* Nearest in front: a pin never has the stem of the one behind across it. */
+  z-index: calc(3 + var(--sd-row, 0));
+}
+.sd-stand.is-selected { z-index: 1000; }
+.sd-stand:focus-within, .sd-stand:hover { z-index: 1001; }
+.sd-stand__row { display: flex; align-items: flex-end; }
+.sd-stand__row > * + * { margin-left: -2px; }
+.sd-stand__stem {
+  position: relative;
+  width: 2px;
+  background: var(--bs-ink);
+  /* A hair of the sheet, so the stem shows on satellite's dark ground. */
+  box-shadow: 0 0 0 1px var(--bs-sheet);
+}
+.sd-stand__stem::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  background: var(--bs-ink);
+  box-shadow: 0 0 0 1px var(--bs-sheet);
+}
+.sd-map-pin {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bs-ink);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.sd-map-pin:focus-visible, .sd-map-pin.is-selected { z-index: 1; }
+.sd-map-pin.is-selected:focus-visible { outline-offset: 7px; }
+.sd-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+}
+.sd-map-pin:hover .sd-pin, .sd-map-pin:hover .sd-count { box-shadow: 0 0 0 2px var(--bs-ink); }
+.sd-map-pin.is-selected :is(.sd-pin, .sd-count) {
+  box-shadow: 0 0 0 2px var(--bs-sheet), 0 0 0 5px var(--bs-ink);
+}
+.sd-pin__block.bs-team {
+  width: 100%;
+  font-size: 1.0625rem;
+  letter-spacing: 0.02em;
+  box-shadow: none;
+}
+.sd-pin__block.bs-team--tight { font-size: 0.875rem; letter-spacing: 0; }
+.sd-pin__tag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: content-box;
+  font: 700 0.8125rem/1 var(--font-condensed);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.sd-pin .sd-pin__tag { border-top: 2px solid var(--bs-ink); }
+.sd-pin__tag.is-live { background: var(--bs-spot); color: var(--bs-on-spot); }
+.sd-pin__tag.is-today { background: var(--bs-ink); color: var(--bs-sheet); }
+.sd-pin__tag.is-later { background: var(--bs-sheet); color: var(--bs-ink); }
+/* A team in a league you follow, set back from your own. */
+.sd-pin.is-quiet { border-width: 1px; border-color: var(--bs-muted); }
+.sd-pin.is-quiet .sd-pin__block { font-size: 0.875rem; }
+.sd-pin.is-quiet .sd-pin__tag { border-top-width: 1px; }
+/* On its way to an away game. */
+.sd-pin__plane {
+  position: absolute;
+  top: -0.625rem;
+  right: -0.625rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+}
+.sd-pin__plane svg { width: 0.75rem; height: 0.75rem; transform: rotate(45deg); }
+.sd-count {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+  font: 700 1.375rem/1 var(--font-condensed);
+}
+.sd-count.is-long { font-size: 1.0625rem; }
+.sd-count__mark.bs-mark {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid var(--bs-ink);
+}
+.sd-map-frame.is-compact .sd-pin__block.bs-team { font-size: 0.9375rem; }
+.sd-map-frame.is-compact .sd-pin__block.bs-team--tight,
+.sd-map-frame.is-compact .sd-pin.is-quiet .sd-pin__block { font-size: 0.8125rem; }
+.sd-map-frame.is-compact .sd-pin__tag { font-size: 0.75rem; letter-spacing: 0.03em; }
+
+/* ── Callouts ──────────────────────────────────────────────────────────── */
+
+.sd-note {
+  --sd-gap: 8px;
+  padding: 0.3rem 0.55rem 0.35rem;
+  border: 1px solid var(--bs-ink);
+  background: var(--bs-sheet);
+  color: var(--bs-ink);
+  white-space: nowrap;
+}
+.sd-stand > .sd-note { position: absolute; }
+.sd-note.is-selected { --sd-gap: 11px; padding: 0.35rem 0.625rem 0.4rem; border-width: 2px; }
+.sd-note.at-left { right: calc(100% + var(--sd-gap)); top: 0; }
+.sd-note.at-right { left: calc(100% + var(--sd-gap)); top: 0; }
+.sd-note.at-above { bottom: calc(100% + var(--sd-gap)); left: 50%; transform: translateX(-50%); }
+.sd-note.at-below { top: calc(100% + var(--sd-gap)); left: 50%; transform: translateX(-50%); }
+.sd-note__head, .sd-note__sub { display: block; }
+.sd-note__head { font: 700 1.25rem/1 var(--font-condensed); text-transform: uppercase; }
+.sd-note__sub {
+  margin-top: 0.2rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--bs-ink-2);
+}
+.sd-note--name { font-size: 0.8125rem; line-height: 1.2; }
+.sd-note--name .sd-note__head {
+  display: inline;
+  font: 700 0.8125rem/1.2 var(--font-sans);
+  text-transform: none;
+}
+.sd-note--name .sd-note__sub { display: inline; margin: 0; }
+.sd-note--name .sd-note__sub::before { content: " · "; }
+.sd-map-frame.is-compact .sd-note--score .sd-note__head { font-size: 1.0625rem; }
+.is-out { visibility: hidden; }
+
+.sd-map-tooltip { pointer-events: none; z-index: 1002; }
+.sd-map-tooltip .maplibregl-popup-tip { display: none; }
 .sd-map-tooltip .maplibregl-popup-content {
-  background: var(--color-zinc-900);
-  border: 1px solid var(--color-zinc-800);
-  border-radius: 8px;
-  padding: 6px 9px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  padding: 0.35rem 0.625rem 0.4rem;
+  border: 1px solid var(--bs-ink);
+  border-radius: 0;
+  background: var(--bs-sheet);
+  box-shadow: none;
+  color: var(--bs-ink);
   font-family: inherit;
 }
-.sd-map-tooltip .maplibregl-popup-tip {
-  border-top-color: var(--color-zinc-800);
-  border-bottom-color: var(--color-zinc-800);
+.sd-tip__title { font-size: 0.875rem; font-weight: 700; line-height: 1.25; }
+.sd-tip__line { margin-top: 0.1rem; font-size: 0.8125rem; font-weight: 500; line-height: 1.3; color: var(--bs-ink-2); }
+
+/* ── Travel ────────────────────────────────────────────────────────────── */
+
+/* A team's home while it is away: its block in a dashed frame. */
+.sd-map-away { position: absolute; z-index: 2; padding: 4px; }
+.sd-map-away:is(:hover, :focus-visible) { z-index: 1001; }
+/* The dashes stand on their own band of sheet, so they show on any ground. */
+.sd-away { display: flex; outline: 2px dashed var(--bs-ink); outline-offset: 2px; box-shadow: 0 0 0 4px var(--bs-sheet); }
+.sd-map-frame.is-compact .sd-away .bs-team { width: 1.75rem; height: 1.25rem; font-size: 0.8125rem; }
+/* Above the plane, which passes behind the words. */
+.sd-route-note { z-index: 2; pointer-events: none; }
+.sd-route-plane {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border: 2px solid var(--bs-ink);
+  background: var(--bs-sheet);
+  color: var(--bs-ink);
 }
-.sd-map-tooltip { pointer-events: none; }
-@keyframes sdMapPulse {
-  0%   { box-shadow: 0 0 0 0 rgba(245,158,11,0.6), 0 1px 4px rgba(0,0,0,0.45); }
-  70%  { box-shadow: 0 0 0 9px rgba(245,158,11,0), 0 1px 4px rgba(0,0,0,0.45); }
-  100% { box-shadow: 0 0 0 0 rgba(245,158,11,0), 0 1px 4px rgba(0,0,0,0.45); }
-}
+.sd-route-plane svg { width: 1rem; height: 1rem; }
+
+/* ── The flight show ───────────────────────────────────────────────────── */
+
 .sd-map-plane {
-  color: var(--color-amber-400);
   line-height: 0;
   filter: drop-shadow(0 1px 2px rgba(0,0,0,0.55));
   will-change: transform, opacity;
 }
 .sd-map-plane svg { display: block; }
-.sd-map-plane-cine { color: var(--color-amber-300); }
 .sd-map-plane-cine svg {
   width: 44px;
   height: 51px;
@@ -86,12 +509,5 @@
   .sd-map-fan .sd-arm {
     animation: sdFanArm 0.5s ease-in-out infinite alternate;
     transform-origin: 30% 8%;
-  }
-}
-.sd-map-marker-today { animation: sdMapPulse 1.8s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .sd-map-marker-today {
-    animation: none;
-    box-shadow: 0 0 0 3px rgba(245,158,11,0.75), 0 1px 4px rgba(0,0,0,0.45);
   }
 }

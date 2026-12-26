@@ -53,7 +53,7 @@ function setup() {
   const flight = new FlightCinematic({
     map: map as unknown as MaplibreMap, orbit: orbit as unknown as CameraOrbit,
     isVisible: () => prefs.visible, reducedMotion: () => prefs.reduced,
-    stadiumZoom: 15.5, stadiumPitch: 55,
+    routeColor: () => "#101418", stadiumZoom: 15.5, stadiumPitch: 55,
   });
   const settle = () => { const pending = [...listeners]; listeners.clear(); pending.forEach(fn => fn()); };
   const start = () => flight.start([-71, 42], [-72, 43], "#2563eb");
