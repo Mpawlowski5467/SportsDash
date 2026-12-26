@@ -1,7 +1,9 @@
-"""Free, keyless forward geocoding via OpenStreetMap Nominatim.
+"""Free, keyless forward geocoding of sports grounds via OpenStreetMap Nominatim.
 
 Used by the location-refresh job to turn a stadium's name (and city) into
-coordinates for the map view.  Nominatim's usage policy requires a
+coordinates for the map view.  Only a place games are played at is an answer:
+the search also finds streets, bus stops and the site of a demolished ground,
+and a missing pin is better than a wrong one.  Nominatim's usage policy requires a
 descriptive ``User-Agent`` identifying the application and caps callers at
 **one request per second**, so every call is serialized behind an
 ``asyncio.Lock`` and spaced out by at least :data:`_MIN_INTERVAL` seconds.
@@ -24,6 +26,7 @@ import httpx
 
 from app import useragent
 from app.services import http_client
+from app.services.venue_coords import ground_name
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,31 @@ _NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 _HEADERS = useragent.headers("self-hosted")
 _TIMEOUT = httpx.Timeout(15.0)
 
+# How many results to look through for a ground (Nominatim's own default).
+_RESULTS = 10
+
+# The ``class`` and ``type`` (an OpenStreetMap tag) of places games are played
+# at.  An arena is often filed under what else it hosts: Fenway Park is a
+# "music_venue" and The O2 a "theatre".
+_GROUND_KINDS: dict[str, frozenset[str]] = {
+    "leisure": frozenset(
+        {"golf_course", "ice_rink", "pitch", "sports_centre", "sports_hall", "stadium", "track"}
+    ),
+    "building": frozenset({"grandstand", "sports_centre", "sports_hall", "stadium"}),
+    "amenity": frozenset(
+        {
+            "arts_centre",
+            "concert_hall",
+            "conference_centre",
+            "events_venue",
+            "exhibition_centre",
+            "music_venue",
+            "theatre",
+        }
+    ),
+    "highway": frozenset({"raceway"}),
+}
+
 # Nominatim allows at most one request per second; serialize calls and
 # enforce the minimum spacing so a batch refresh stays a good citizen.
 _MIN_INTERVAL = 1.0
@@ -41,7 +69,13 @@ _last_request_at = 0.0
 
 
 async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float] | None:
-    """Resolve a free-text place query to ``(lat, lon)``; ``None`` on miss.
+    """Locate a sports ground by name as ``(lat, lon)``; ``None`` on miss.
+
+    The best result counts when it is a sports ground; failing that, the next
+    one that is a ground **and** has the name asked for.  Below the best one
+    the kind alone proves nothing: "Falkirk Stadium" also lists the stadium of
+    the next town, whose address has "Falkirk" in it.  A building the map
+    states no kind for counts as the best result under the very name.
 
     ``countries`` (ISO 3166-1 alpha-2 codes) limits the search to them: a
     bare "Red Bull Arena" is in Leipzig as well as in New Jersey.
@@ -55,7 +89,7 @@ async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float
     if not query:
         return None
 
-    params: dict[str, str | int] = {"q": query, "format": "json", "limit": 1}
+    params: dict[str, str | int] = {"q": query, "format": "json", "limit": _RESULTS}
     if countries:
         params["countrycodes"] = ",".join(countries)
     try:
@@ -70,7 +104,7 @@ async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float
         logger.exception("geocode: lookup failed for %r — returning None", query)
         return None
 
-    return _parse_first_coords(payload, query)
+    return _ground_coords(payload, query)
 
 
 def _venue_query_variants(venue: str) -> list[str]:
@@ -138,18 +172,35 @@ def _mark_request() -> None:
     _last_request_at = time.monotonic()
 
 
-def _parse_first_coords(payload: object, query: str) -> tuple[float, float] | None:
-    """Pull ``lat``/``lon`` (Nominatim returns them as strings) from result 0."""
-    if not isinstance(payload, list) or not payload:
+def _ground_coords(payload: object, query: str) -> tuple[float, float] | None:
+    """The coordinates of the result that is the ground asked for, if one is."""
+    results = [row for row in payload if isinstance(row, dict)] if isinstance(payload, list) else []
+    if not results:
         logger.info("geocode: no results for %r", query)
         return None
-    first = payload[0]
-    if not isinstance(first, dict):
-        return None
-    try:
-        lat = float(first["lat"])
-        lon = float(first["lon"])
-    except (KeyError, TypeError, ValueError):
-        logger.warning("geocode: result for %r missing usable coordinates", query)
-        return None
-    return lat, lon
+    asked = set(ground_name(query).split())
+    for rank, result in enumerate(results):
+        category, kind = str(result.get("class")), result.get("type")
+        best = rank == 0
+        # A name in another alphabet leaves no words, which proves nothing.
+        named = bool(asked) and asked <= set(ground_name(result.get("name")).split())
+        if kind in _GROUND_KINDS.get(category, ()):
+            suits = best or named
+        else:
+            # A building of no stated kind may be one: UFC Apex is.
+            suits = (category, kind) == ("building", "yes") and best and named
+        if not suits:
+            continue
+        try:
+            # Nominatim returns them as strings.
+            return float(result["lat"]), float(result["lon"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning("geocode: result for %r missing usable coordinates", query)
+            return None
+    logger.info(
+        "geocode: no sports ground for %r (the best result is %s/%s)",
+        query,
+        results[0].get("class"),
+        results[0].get("type"),
+    )
+    return None

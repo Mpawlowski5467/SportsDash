@@ -234,6 +234,43 @@ async def test_stored_fixture_venue_wins_over_a_coarse_area(
     assert location.capacity == 11000
 
 
+async def test_a_ground_is_located_by_the_clubs_own_name_for_it(
+    db: async_sessionmaker[AsyncSession], patched_scope: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The map does not know the record's name, but does know the fixtures'
+    name in the record's town.  One ground, so the record's facts stand."""
+    queries: list[str] = []
+
+    async def fake_geocode_venue(
+        venue: str, *, countries: tuple[str, ...] = ()
+    ) -> tuple[float, float] | None:
+        queries.append(venue)
+        return VENUE_COORDS if venue == "Cinder Stadium, Ashgrove" else None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "searchteams.php" in request.url.path
+        team = {
+            "strTeam": TEAM_NAME,
+            "strSport": "Soccer",
+            "strStadium": "Cinder Community Stadium",
+            "strLocation": "Ashgrove",
+            "intStadiumCapacity": "7937",
+        }
+        return httpx.Response(200, json={"teams": [team]})
+
+    monkeypatch.setattr(geocode, "geocode_venue", fake_geocode_venue)
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue="Cinder Stadium")
+
+    location = await scheduler_refresh._resolve_team_location(_VenuelessProvider(), LEAGUE, TEAM)
+
+    assert queries == ["Cinder Community Stadium, Ashgrove", "Cinder Stadium, Ashgrove"]
+    assert location is not None
+    assert location.venue == "Cinder Community Stadium, Ashgrove"
+    assert (location.lat, location.lon) == pytest.approx(VENUE_COORDS)
+    assert location.capacity == 7937
+
+
 async def test_refresh_locations_clears_a_team_cached_at_an_area_centroid(
     db: async_sessionmaker[AsyncSession],
     patched_scope: None,
