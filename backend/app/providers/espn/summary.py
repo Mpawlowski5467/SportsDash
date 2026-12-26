@@ -489,9 +489,13 @@ def _parse_performers(data: dict[str, Any], competition: dict[str, Any]) -> list
 def _parse_goals(data: Any) -> list[Goal]:
     """Goal events from a soccer summary's ``keyEvents`` (scorer + team).
 
-    Each scoring play carries the scorer in ``participants[0].athlete`` and
-    the team in ``team``; own goals (detected from the event text) are kept
-    but flagged. Returns ``[]`` for sports/payloads without goal events.
+    Every scoring play is a goal, whatever its type: ESPN has one for plain
+    goals ("goal") and others for headers, volleys, free kicks, penalties
+    and own goals.  The scorer is in ``participants[0].athlete``; ``team`` is
+    the side the goal counts for, also for an own goal.  Own goals and
+    penalties are told by the type, never by the text: "Archie Brown Goal"
+    contains "own goal".  Shootout kicks are not goals.  Returns ``[]`` for
+    sports/payloads without goal events.
     """
     if not isinstance(data, dict):
         return []
@@ -502,9 +506,10 @@ def _parse_goals(data: Any) -> list[Goal]:
     for event in events:
         if not isinstance(event, dict) or not event.get("scoringPlay"):
             continue
-        type_obj = event.get("type")
-        if not (isinstance(type_obj, dict) and type_obj.get("type") == "goal"):
+        if event.get("shootout"):
             continue
+        type_obj = event.get("type")
+        kind = type_obj.get("type") if isinstance(type_obj, dict) else None
         participants = event.get("participants")
         player: str | None = None
         if isinstance(participants, list) and participants:
@@ -521,14 +526,13 @@ def _parse_goals(data: Any) -> list[Goal]:
             continue
         clock = event.get("clock")
         minute = clock.get("displayValue") if isinstance(clock, dict) else None
-        text = f"{event.get('text', '')} {event.get('shortText', '')}".lower()
         goals.append(
             Goal(
                 player=player,
                 team=team,
                 minute=minute if isinstance(minute, str) and minute else None,
-                own_goal="own goal" in text,
-                penalty="penalty" in text,
+                own_goal=kind == "own-goal",
+                penalty=kind == "penalty---scored",
             )
         )
     return goals

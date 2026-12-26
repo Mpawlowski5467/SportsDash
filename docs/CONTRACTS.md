@@ -2381,8 +2381,13 @@ removed.
 
 - `GameSummary.goals` (domain `Goal{player,team,minute,own_goal,penalty}`) +
   `GameSummaryOut.goals`/`types.ts`. espn `_parse_goals` reads soccer summary
-  `keyEvents` (scoringPlay + type.type=="goal"; scorer from
-  `participants[0].athlete`; own goals flagged).
+  `keyEvents`: every `scoringPlay` outside a shootout, scorer from
+  `participants[0].athlete`, `team` the side the goal counts for. **Changed
+  2026-12-26**: only `type.type=="goal"` was read, which leaves out
+  `goal---header`, `goal---volley`, `goal---free-kick`, `penalty---scored`
+  and `own-goal` (235 of 778 goals in 252 matches). `own_goal` and
+  `penalty` come from the type, not the text ("Archie Brown Goal" contains
+  "own goal").
 - `GET /api/scorers/{league_id}` (`ScorersOut`): the top 30 scorers of a
   soccer season; 404 on an unknown league. **Replaced 2026-12-26**: the list
   is ESPN's own (`espn_leaders.fetch_season_scorers`, `site.api.espn.com
@@ -5763,8 +5768,7 @@ later (the "anything else" row above).
   re-raises a `ProviderAccessError` (401/403) on its `/summary` half, as
   it already did a `TransientProviderError`; the predictor half's 404
   stays the ordinary "no projection". (`get_game_summary` returning `None`
-  for another 4xx is still its "no summary" answer and still counts as no
-  goals.)
+  for another 4xx is still its "no summary" answer.)
 - **`/leaders` was changed too.** A whole-followed league has no followed
   rosters, so a failed feed fell through to an empty roster board — "no
   player stats yet" over the leaders on screen.

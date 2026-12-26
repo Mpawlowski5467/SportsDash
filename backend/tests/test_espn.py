@@ -20,6 +20,7 @@ from app.models.domain import (
     FightMethod,
     FightResult,
     GamePhase,
+    Goal,
     League,
     PlayerStatus,
     Sport,
@@ -1639,46 +1640,69 @@ def test_parse_team_stats_soccer_curated_and_percent() -> None:
     ]
 
 
-def test_parse_goals_from_key_events() -> None:
+def _goal_event(kind: str, player: str, team: str = "Larkmoor Albion", **more: Any) -> dict:
+    return {
+        "type": {"type": kind},
+        "scoringPlay": True,
+        "shootout": False,
+        "team": {"displayName": team},
+        "participants": [
+            {"athlete": {"displayName": player}},
+            {"athlete": {"displayName": "The Assist"}},
+        ],
+        "clock": {"displayValue": "28'"},
+        "shortText": f"{player} Goal",
+        **more,
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "own_goal", "penalty"),
+    [
+        ("goal", False, False),
+        ("goal---header", False, False),
+        ("goal---volley", False, False),
+        ("goal---free-kick", False, False),
+        ("penalty---scored", False, True),
+        ("own-goal", True, False),
+        ("goal---of-a-new-kind", False, False),
+    ],
+)
+def test_parse_goals_reads_every_kind_of_goal(kind: str, own_goal: bool, penalty: bool) -> None:
     from app.providers.espn import _parse_goals
 
-    data = {
-        "keyEvents": [
-            {"type": {"type": "kickoff", "text": "Kickoff"}, "scoringPlay": False},
-            {
-                "type": {"type": "goal", "text": "Goal"},
-                "scoringPlay": True,
-                "team": {"displayName": "Larkmoor Albion"},
-                "participants": [{"athlete": {"displayName": "Ada Frost"}}],
-                "clock": {"displayValue": "28'"},
-                "text": "Goal! left footed shot",
-                "shortText": "Ada Frost Goal",
-            },
-            {
-                "type": {"type": "goal", "text": "Goal"},
-                "scoringPlay": True,
-                "team": {"displayName": "Larkmoor Albion"},
-                "participants": [{"athlete": {"displayName": "Ada Frost"}}],
-                "clock": {"displayValue": "67'"},
-                "text": "Goal! Penalty scored",
-                "shortText": "Ada Frost Penalty",
-            },
-            {
-                "type": {"type": "goal", "text": "Own Goal"},
-                "scoringPlay": True,
-                "team": {"displayName": "Pellwick Rangers"},
-                "participants": [{"athlete": {"displayName": "Sam Reed"}}],
-                "text": "Own Goal by Sam Reed",
-                "shortText": "Sam Reed Own Goal",
-            },
-        ]
-    }
-    goals = _parse_goals(data)
-    assert [(g.player, g.team, g.minute, g.penalty, g.own_goal) for g in goals] == [
-        ("Ada Frost", "Larkmoor Albion", "28'", False, False),
-        ("Ada Frost", "Larkmoor Albion", "67'", True, False),
-        ("Sam Reed", "Pellwick Rangers", None, False, True),
+    assert _parse_goals({"keyEvents": [_goal_event(kind, "Ada Frost")]}) == [
+        Goal(
+            player="Ada Frost",
+            team="Larkmoor Albion",
+            minute="28'",
+            own_goal=own_goal,
+            penalty=penalty,
+        )
     ]
+
+
+def test_parse_goals_does_not_read_the_text() -> None:
+    """ "Brown Goal" contains "own goal", and a goal can follow a penalty."""
+    from app.providers.espn import _parse_goals
+
+    text = "Goal! Tobin Brown scores after the penalty is saved."
+    goals = _parse_goals({"keyEvents": [_goal_event("goal", "Tobin Brown", text=text)]})
+    assert [(g.player, g.own_goal, g.penalty) for g in goals] == [("Tobin Brown", False, False)]
+
+
+def test_parse_goals_skips_what_is_not_a_goal() -> None:
+    from app.providers.espn import _parse_goals
+
+    events = [
+        None,
+        {"type": {"type": "kickoff"}, "scoringPlay": False},
+        _goal_event("penalty---missed", "Ada Frost", scoringPlay=False),
+        _goal_event("penalty---scored", "Ada Frost", shootout=True),
+        _goal_event("goal", "Ada Frost", participants=[]),
+        _goal_event("goal", "Ada Frost", team={}),
+    ]
+    assert _parse_goals({"keyEvents": events}) == []
 
 
 def test_parse_goals_empty_for_non_soccer_payload() -> None:

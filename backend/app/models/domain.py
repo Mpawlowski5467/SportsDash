@@ -370,9 +370,9 @@ class Goal:
     """A single goal in a match (soccer), for box scores."""
 
     player: str
-    team: str  # scoring team's display name
+    team: str  # the team the goal counts for, also for an own goal
     minute: str | None = None  # display clock, e.g. "28'"
-    own_goal: bool = False  # credited against the scorer's own side
+    own_goal: bool = False  # the scorer plays for the other side
     penalty: bool = False
 
 
