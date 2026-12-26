@@ -515,6 +515,36 @@ def test_soccer_second_half_clock() -> None:
 
 
 @pytest.mark.parametrize(
+    ("period", "display_clock", "label", "clock"),
+    [
+        (3, "98'", "Extra Time", "98'"),
+        (4, "120'+1'", "Extra Time", "120'+1'"),
+        # The clock stays at the last minute played, 97' without extra time.
+        (5, "120'", "Penalties", None),
+        (5, "97'", "Penalties", None),
+    ],
+)
+def test_soccer_after_ninety_minutes(
+    period: int, display_clock: str, label: str, clock: str | None
+) -> None:
+    event = _event(
+        event_id="9200003",
+        date="2026-06-11T18:00Z",
+        home=("12", "Larkmoor Albion", "LKM"),
+        away=("13", "Pellwick Rangers", "PLW"),
+        home_score="1",
+        away_score="1",
+        status=_status(
+            state="in", name="STATUS_IN_PROGRESS", period=period, display_clock=display_clock
+        ),
+    )
+    state = _parse_scoreboard({"events": [event]}, SOCCER_LEAGUE)[0].state
+    assert state is not None
+    assert (state.period, state.period_label, state.clock) == (period, label, clock)
+    assert state.is_intermission is False
+
+
+@pytest.mark.parametrize(
     ("short_detail", "expected_label", "expected_period"),
     [
         ("Top 3rd", "Top 3", 3),

@@ -28,6 +28,7 @@ from app.models.domain import (
 )
 
 from app.providers.espn.common import (
+    _SOCCER_SHOOTOUT,
     _build_state,
     _coerce_float,
     _coerce_int,
@@ -200,11 +201,6 @@ def _parse_summary_state(data: Any, league: League, provider_game_key: str) -> G
 # raises — the provider returns ``None`` on any failure (see
 # ``get_game_summary``).
 # ---------------------------------------------------------------------------
-
-
-# A soccer shootout is always the fifth entry of the line score, after two
-# halves and two periods of extra time.
-_SOCCER_SHOOTOUT = 5
 
 
 def _box_period_label(sport: Sport, index: int, count: int) -> str:

@@ -131,12 +131,13 @@ def diff_states(
 
     if period_advanced:
         label = _label_or_period(new.period_label, new.period)
+        verb = "are" if label == "Penalties" else "is"
         events.append(
             GameEvent(
                 type=EventType.PERIOD_START,
                 game_id=game_id,
                 title=title,
-                message=f"{label} is underway.",
+                message=f"{label} {verb} underway.",
                 dedupe_key=f"{game_id}:period:{new.period}",
             )
         )
