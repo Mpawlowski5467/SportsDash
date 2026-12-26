@@ -156,9 +156,9 @@ export const FRESHNESS_POLICY: Record<string, FreshnessRow> = {
   "game-odds": { maxAge: 30 * MINUTE, cost: "upstream" },
   leaders: { maxAge: 30 * MINUTE, cost: "upstream" },
   bracket: { maxAge: 30 * MINUTE, cost: "upstream" },
-  // The widest fan-outs: a summary per final game, a forecast per outdoor
-  // game on the calendar.
+  // A season's goals move a matchday at a time.
   scorers: { maxAge: HOUR, cost: "upstream" },
+  // The widest fan-out: a forecast per outdoor game on the calendar.
   "schedule-weather": { maxAge: HOUR, cost: "upstream" },
   // The map polls itself while it has a competition pin or an upcoming
   // game; with neither it would otherwise never ask again.
@@ -244,9 +244,9 @@ function isUnreachable(error: unknown): boolean {
  * - the backend does not stop when the proxy hangs up. It finishes the
  *   fan-out and caches it, and every upstream cache lives at least ten
  *   minutes, so asking again after five is answered from that cache. A wait
- *   of the row's full age is as long as its cache lives or longer (scorers:
- *   60 minutes against 30), so it meets a cold fan-out, and a timeout,
- *   again;
+ *   of the row's full age is as long as its cache lives or longer
+ *   (schedule-weather: 60 minutes against 45), so it meets a cold fan-out,
+ *   and a timeout, again;
  * - the Matchup preview shows an error panel in place of its content when a
  *   refetch fails, and would sit on that panel for half an hour.
  */

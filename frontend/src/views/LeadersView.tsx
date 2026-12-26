@@ -17,11 +17,10 @@ import { formatStat, leadersBoard } from "./league/model";
 import { useTeamLookup } from "./league/parts";
 
 /**
- * The Leaders sub-view: the league's whole board, one player a row. Real
- * tournament scorers (the Golden Boot) when the league has finished
- * matches with goals to count; otherwise the stat board, which is
- * league-wide where the provider ranks the league and is otherwise built
- * from the followed teams' rosters.
+ * The Leaders sub-view: the league's whole board, one player a row. A
+ * soccer season's top scorers (the Golden Boot) once it has any;
+ * otherwise the stat board, which is league-wide where the provider ranks
+ * the league and is otherwise built from the followed teams' rosters.
  *
  * A player you follow is the ink row; a player on a team you follow wears
  * the marker alone.

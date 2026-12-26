@@ -631,7 +631,7 @@ function leaders(rows: StatLeader[], over: Partial<StatLeaders> = {}): StatLeade
   return { league_id: "mlb", league_name: "MLB", sport: "baseball", stat_label: "HR", rows, ...over };
 }
 
-const noScorers: Scorers = { league_id: "mlb", league_name: "MLB", games_counted: 0, rows: [] };
+const noScorers: Scorers = { league_id: "mlb", league_name: "MLB", season: null, rows: [] };
 
 describe("leadersBoard", () => {
   it("is null until there is a row from either source", () => {
@@ -674,21 +674,21 @@ describe("leadersBoard", () => {
     );
   });
 
-  it("prefers the Golden Boot when finished matches have goals", () => {
+  it("prefers the Golden Boot when the season has scorers", () => {
     const scorers: Scorers = {
       league_id: "epl",
       league_name: "Premier League",
-      games_counted: 1,
+      season: "2026-27 English Premier League",
       rows: [{ rank: 1, player: "João Pedro", team: "Chelsea", team_logo_url: null, goals: 4, highlighted: true }],
     };
     const board = leadersBoard(scorers, leaders([leader()]));
     expect(board?.kind).toBe("scorers");
     expect(board?.title).toBe("Golden Boot");
     expect(board?.unit).toBe("Goals");
-    expect(board?.source).toBe("1 match counted");
+    expect(board?.source).toBe("2026-27 season");
     expect(board?.photos).toBe(false);
     expect(board?.rows[0]).toMatchObject({ name: "João Pedro", team: "Chelsea", value: 4, highlighted: true });
-    expect(leadersBoard({ ...scorers, games_counted: 36 }, undefined)?.source).toBe("36 matches counted");
+    expect(leadersBoard({ ...scorers, season: null }, undefined)?.source).toBe("This season");
   });
 });
 
@@ -753,7 +753,7 @@ describe("topOfBoard", () => {
     const scorers: Scorers = {
       league_id: "epl",
       league_name: "Premier League",
-      games_counted: 3,
+      season: "2026 MLS",
       rows: [
         { rank: 1, player: "A", team: "X", team_logo_url: null, goals: 4, highlighted: false },
         { rank: 2, player: "B", team: "Y", team_logo_url: null, goals: 1, highlighted: false },

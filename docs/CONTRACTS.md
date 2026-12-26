@@ -2382,32 +2382,30 @@ removed.
 - `GameSummary.goals` (domain `Goal{player,team,minute,own_goal,penalty}`) +
   `GameSummaryOut.goals`/`types.ts`. espn `_parse_goals` reads soccer summary
   `keyEvents` (scoringPlay + type.type=="goal"; scorer from
-  `participants[0].athlete`; own goals flagged). `GET /api/scorers/{league_id}`
-  (`ScorersOut`): 404 on an unknown league. **Soccer only** — goals are parsed
-  from summaries for `Sport.SOCCER` alone, so any other sport short-circuits
-  to an empty board (`games_counted=0`) before the fan-out *and* before the
-  cache, rather than spending one upstream call per finished game on a
-  guaranteed-empty tally. For a soccer league it collects the stored FINAL
-  games, keeps only the **most recent `_MAX_GAMES` (120)** of
-  them (repository rows arrive oldest-first, so the tail is the current run of
-  the competition rather than its opening weeks), pulls those summaries —
-  the first on its own, the rest in parallel (semaphore 8; amended
-  2026-10-11) — tallies goals/player (own goals excluded), ranks,
-  and returns the top 30. The cap bounds the upstream fan-out: it is one
-  summary call per game and finished games are never pruned, so an uncapped
-  walk would grow every matchweek and again every season until the burst
-  rate-limited ESPN and opened the circuit breaker for the whole app.
-  `games_counted` therefore reports the games **actually tallied** (≤ 120),
-  not the league's total stored finals. Cached through `services/cache`
-  (`scorers:{league_id}:{n}`, 30min TTL) where `n` is the FULL final count,
-  *not* the capped one, so a newly finished match still busts the cache once
-  the cap has bitten. A league whose provider isn't registered returns an
-  empty `ScorersOut` with `games_counted=0` rather than an error. **503
-  when every summary fetch of the walk failed, or the circuit breaker
-  turned any of them away** (2026-10-11 — see *An
-  upstream outage is not an empty answer* below); any other partly failed
-  walk still answers 200. LeadersView
-  shows this Golden Boot when present, else the roster-derived board.
+  `participants[0].athlete`; own goals flagged).
+- `GET /api/scorers/{league_id}` (`ScorersOut`): the top 30 scorers of a
+  soccer season; 404 on an unknown league. **Replaced 2026-12-26**: the list
+  is ESPN's own (`espn_leaders.fetch_season_scorers`, `site.api.espn.com
+  /apis/site/v2/sports/{key}/statistics`, the `goalsLeaders` block), one
+  request for the whole season. It used to be tallied from the summaries of
+  the league's stored finals, which are only the matches played since the
+  league was followed (10 of 160, for one Premier League follow in
+  December). `games_counted` is gone; `season` names the season the goals
+  are from.
+  - **The season is the stored table's**, which the list stands beside. When
+    the leading year (or years) of ESPN's label and of the table's differ,
+    the table's is asked for with `?season={first year}`; the reply's own
+    `season` always names ESPN's current one, so `season` is then the
+    table's label. A label is only ever compared, never read as a date:
+    World Cup qualifying is "2026" and is played from 2023. No stored
+    table, or a label with no year, is ESPN's current season.
+  - Before a season's first goal the board is empty, as it is for a league
+    that is not ESPN's or not soccer (no request is made for those).
+  - Cached through `services/cache` (`scorers:v2:{league_id}:{season}`,
+    30 min). **503 when the list cannot be fetched**, never cached (see *An
+    upstream outage is not an empty answer* below).
+  - LeadersView shows this Golden Boot when it has rows, else the
+    roster-derived board.
 - `GET /api/nation/{league_id}/{name}` (`NationOut`): by-name mini-dashboard
   for a whole-competition team (group standing from stored standings +
   fixtures/results from synced games). `NationDetailPanel.tsx` modal.
@@ -2451,7 +2449,8 @@ removed.
   (`leaders:v2:{id}`, 15min). A feed that cannot be fetched falls through to
   the roster board, and answers **503 only when that board is empty too**
   (2026-10-11 — see *An upstream outage is not an empty answer* below).
-  Soccer keeps the box-score Golden Boot; other sports keep the roster board.
+  Soccer has the season's Golden Boot (`/scorers`); other sports keep the
+  roster board.
   `StatLeaderOut.highlighted` + `ScorerOut.highlighted` (scorer's team
   followed) added (+ types.ts).
 - `components/Select.tsx`: compact dropdown (current choice icon + label,
@@ -5410,8 +5409,8 @@ tab on screen, which no browser event announces.
   decides. The backend does not stop when the proxy hangs up — it finishes
   the fan-out and caches it — and every upstream cache lives at least 10
   minutes, so a request 5 minutes later is answered from that cache; the
-  row's full max age is as long as its cache lives or longer (`scorers`: 60
-  minutes against 30), so that request met a cold fan-out, and a timeout,
+  row's full max age is as long as its cache lives or longer
+  (`schedule-weather`: 60 minutes against 45), so that request met a cold fan-out, and a timeout,
   again. And `MatchupView` replaces a loaded preview with its error panel
   when a refetch fails, so a single timed-out refresh left the Matchup tab
   on that panel for 30 minutes.
@@ -5496,7 +5495,8 @@ stopped asking.
 | `game-detail` | never once final; otherwise 5 min | upstream | the box score polls itself while live; this covers the hours before kickoff, and the kickoff itself, which that poll cannot see coming |
 | `game-odds` | 30 min | upstream | two provider calls per game id, up to 60 ids |
 | `leaders`, `bracket` | 30 min | upstream | one ESPN call for a board, a few for a bracket |
-| `scorers`, `schedule-weather` | 60 min | upstream | the widest fan-outs: a summary per final game, a forecast per outdoor game on the calendar |
+| `scorers` | 60 min | upstream | a season's goals move a matchday at a time |
+| `schedule-weather` | 60 min | upstream | the widest fan-out: a forecast per outdoor game on the calendar |
 | `map` | 15 min | upstream | the map polls itself only while it has a competition pin or an upcoming game; with neither it would never ask again |
 | `on-this-day` | never | upstream | keyed by local day, on its own 6-hour timer |
 | `history-results` | never | upstream | a past season is immutable |
@@ -5665,8 +5665,8 @@ The store:
 - **Bounded at `_LOCAL_MAX_ENTRIES` = 2048, least recently used evicted
   first.** A read and a rewrite both count as use; a rewrite is not a new
   entry. Expiry is checked only on read, so a key nobody asks for again
-  (yesterday's forecast, a finished game's odds, a scorers key superseded
-  by a new final count) sits there until it is the least recently used —
+  (yesterday's forecast, a finished game's odds, last season's scorers)
+  sits there until it is the least recently used —
   the cap is what bounds those. A display following some twenty whole
   leagues holds under 1,000 live entries, so at 2048 it is the dead ones
   that go. Most values are well under 1 KB; the largest, a team-season of
@@ -5703,7 +5703,7 @@ later (the "anything else" row above).
 
 | Route | 503 when | Still 200 |
 |---|---|---|
-| `GET /scorers/{league_id}` | at least one final game was walked and **every** summary fetch raised, **or** the provider's circuit breaker turned any fetch away unasked | one summary came back and none was turned away — a fetch that failed on its own counts as no goals, and `games_counted` still reports the games walked; a provider that answers "no summary" (`None`); no finals yet; a non-soccer league; an unregistered provider |
+| `GET /scorers/{league_id}` | ESPN's season list could not be fetched | ESPN answered with no scorers (a season before its first goal); a league that is not ESPN's or not soccer |
 | `GET /odds?ids=` | there was at least one game to price and **every** one of them was an upstream fetch that raised | any game served from the cache — a line or a remembered "no line"; any provider answer, "no line" included; no priceable id in the request |
 | `GET /bracket/{league_id}` | nothing is cached and the playoff fetch failed (`espn_playoffs.EspnPlayoffsError`) | ESPN answered and listed no series — empty `rounds`, the off-season state; a non-ESPN league or a sport without series |
 | `GET /leaders/{league_id}` | the ESPN athlete-stats feed failed (`espn_leaders.EspnLeadersError`) **and** the followed rosters hold no stats to build the roster board from | the feed answered with nothing; the feed failed but the roster board has rows |
@@ -5737,33 +5737,28 @@ later (the "anything else" row above).
 - **One failed forecast is not a 503**, only "nothing served". A venue
   whose request kept failing would otherwise leave every new list it is on
   without forecasts.
-- **`espn_playoffs.fetch_playoff_bracket` and
-  `espn_leaders.fetch_league_leaders` now raise a typed error** on a
+- **`espn_playoffs.fetch_playoff_bracket`,
+  `espn_leaders.fetch_league_leaders` and `fetch_season_scorers` raise a
+  typed error** on a
   network, status or decode failure. `[]` is kept for "ESPN answered and
   there is nothing" (or an unsupported sport), so the empty list is no
   longer overloaded. For the bracket that includes a failed month bucket
   of the ranged-dates fallback (*October 2026*).
 - **An empty bracket is still not cached**, so the first series of a
-  postseason shows on the next request rather than a TTL later. A partly
-  failed scorers walk *is* cached like any other board, for its 30
-  minutes, exactly as it was with Redis — unless the breaker cut it short,
-  which is a 503.
-- **The first fetch of the `/scorers` and `/odds` fan-outs goes alone**
-  (for `/odds`: the first real fetch per provider; cache hits pass
-  straight through), and the rest follow in parallel. After an outage the
+  postseason shows on the next request rather than a TTL later.
+- **The first fetch of the `/odds` fan-out goes alone** (the first real
+  fetch per provider; cache hits pass straight through), and the rest
+  follow in parallel. After an outage the
   provider's breaker is half-open and admits exactly one call. Fired
   together, that one succeeded and every other was turned away
-  (`ProviderUnavailable`) before it could close the breaker: `/scorers`
-  answered 200 with a single match's goals under the full match count and
-  cached it for 30 minutes, and `/odds` priced one game of the batch.
+  (`ProviderUnavailable`) before it could close the breaker, and `/odds`
+  priced one game of the batch.
   Alone, the first fetch closes the breaker and the rest go through. The
   keeper's 5-minute retry after a 503 is, on a quiet day, exactly that
   first request after the breaker's 60 s cooldown.
-- **A walk the breaker cut short is a 503, not a board.** Five failures in
-  a row open it mid-walk and every later fetch is turned away unasked;
-  whatever got in before that is not the competition. `/odds` keeps its
-  rule — a turned-away fetch is a failed fetch, and failures are never
-  cached.
+- **`/scorers` had the same two rules until 2026-12-26**, when it stopped
+  walking match summaries and became one request (*Phase 18*). For `/odds`
+  a turned-away fetch is a failed fetch, and failures are never cached.
 - **A denied line is a failure, not "no line".** ESPN's `get_game_odds`
   re-raises a `ProviderAccessError` (401/403) on its `/summary` half, as
   it already did a `TransientProviderError`; the predictor half's 404
@@ -5850,10 +5845,8 @@ later (the "anything else" row above).
 - **A season asked for by number is an archive to the keeper**, even while
   that season is still in play; only the `"current"` standings and the
   near-window results refresh.
-- **A degraded answer that was cached is held for its TTL** — now on
-  redis-less installs too, as it always was with Redis: a partly failed
-  scorers walk for 30 minutes. Restarting the app empties the in-process
-  store. With Redis only, an "on this day" list assembled while ESPN was
+- **A degraded answer that was cached is held for its TTL.** With Redis
+  only, an "on this day" list assembled while ESPN was
   failing also stays (possibly empty) for 24 hours; that key is not kept
   in-process, for that reason. A team-season is no longer among these: one
   whose schedule calls did not all answer is returned but not cached.
@@ -5947,12 +5940,10 @@ season cache with its clock moved by hand — a record of 2-1-2 over five
 seasons is 0-1-2 from the three older seasons once ESPN is failing and
 the two 6 h keys have run out, still reporting `seasons` as 5, and is
 `None` only after the 7 d keys have gone too.
-`tests/test_routes_misc.py`: `/scorers` is 503 only when every summary
-failed, partial success is 200, and the failed walk left nothing cached;
-no finals yet and a provider answering "no summary" are both 200; behind
-the real circuit-breaker guard, the first `/scorers` walk and the first
-`/odds` batch after a cooldown come back whole, and a walk the breaker
-cut short is 503 and not cached;
+`tests/test_routes_misc.py`: `/scorers` is 503 and uncached when ESPN's
+list cannot be fetched, and 200 when it is empty; behind the real
+circuit-breaker guard, the first `/odds` batch after a cooldown comes back
+whole;
 `/bracket` is 503 on a failed fetch, 200 and uncached when ESPN lists no
 series; `/leaders` is 503 only with no stored stats to show; and each of
 the three serves its cached board through an outage without asking

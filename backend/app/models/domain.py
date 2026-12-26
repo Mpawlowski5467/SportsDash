@@ -367,7 +367,7 @@ class TeamStat:
 
 @dataclass(frozen=True)
 class Goal:
-    """A single goal in a match (soccer), for box scores + the Golden Boot."""
+    """A single goal in a match (soccer), for box scores."""
 
     player: str
     team: str  # scoring team's display name

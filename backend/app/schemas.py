@@ -433,7 +433,7 @@ class ScorerOut(BaseModel):
 class ScorersOut(BaseModel):
     league_id: str
     league_name: str
-    games_counted: int  # finished matches the tally is built from
+    season: str | None = None  # the season the goals are from, as the provider names it
     rows: list[ScorerOut] = []
 
 

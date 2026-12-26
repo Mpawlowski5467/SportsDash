@@ -1,6 +1,6 @@
 """HTTP-level tests for the previously untested routes: /events,
-/scorers, /nation, /bracket, and /leaders — plus the two fan-out routes
-(/scorers, /odds) behind a real circuit breaker.
+/scorers, /nation, /bracket, and /leaders — plus the /odds fan-out behind a
+real circuit breaker.
 
 Same harness style as test_api.py: an in-memory SQLite app with the
 ``get_session`` dependency overridden, requests through ASGITransport,
@@ -10,7 +10,7 @@ fictional names only.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, AsyncIterator
 
 import httpx
@@ -24,17 +24,17 @@ from sqlalchemy.ext.asyncio import (
 
 from app.db import get_session
 from tests.db_engine import create_test_schema, make_test_engine
-from app.models.domain import GameOdds, GameSummary, Goal
+from app.models.domain import GameOdds
 from app.models.orm import EventORM, GameORM, LeagueORM, PlayerORM, StandingsORM, TeamORM
 from app.providers import espn_leaders, espn_playoffs, registry
+from app.providers.espn_leaders import SeasonScorer, SeasonScorers
 from app.routes import router as api_router
-from app.routes import scorers as scorers_route
 from app.services import cache, circuit_breaker
 from app.timeutil import utcnow
 
 LEAGUE_ID = "violet-circuit"
 GOLF_LEAGUE_ID = "gilded-links"
-# /scorers only walks soccer leagues (goals are parsed for no other sport).
+# A soccer league that is not ESPN's: /scorers has no list to ask for.
 SOCCER_LEAGUE_ID = "azure-coast-cup"
 # /bracket and the league-wide /leaders board only ask ESPN for an ESPN
 # league in a supported sport; seeded per test by ``_seed_espn_league``.
@@ -173,247 +173,178 @@ async def test_event_detail_and_404(client: AsyncClient) -> None:
 # --- /scorers ----------------------------------------------------------------
 
 
+class _ScorersFeed:
+    """Stands in for ESPN's season scorers list; records what it is asked."""
+
+    def __init__(self, season: str | None, *rows: SeasonScorer) -> None:
+        self.season = season
+        self.rows = list(rows)
+        self.archive: dict[int, list[SeasonScorer]] = {}
+        self.asked: list[tuple[str, int | None]] = []
+        self.down = False
+
+    async def __call__(
+        self, provider_key: str, season: int | None = None, limit: int = 30
+    ) -> SeasonScorers:
+        self.asked.append((provider_key, season))
+        if self.down:
+            raise espn_leaders.EspnLeadersError("boom")
+        rows = self.rows if season is None else self.archive.get(season, [])
+        return SeasonScorers(self.season, rows[:limit])
+
+
+_HALLOWAY = SeasonScorer(player="Wren Halloway", team="Glimmer Foxes", goals=15)
+_ASHBY = SeasonScorer(player="Rook Ashby", team="Bramblewick Falcons", goals=9)
+
+
+@pytest.fixture
+def scorers_feed(monkeypatch: pytest.MonkeyPatch) -> _ScorersFeed:
+    feed = _ScorersFeed("2026-27 Harbor Cup", _HALLOWAY, _ASHBY)
+    monkeypatch.setattr(espn_leaders, "fetch_season_scorers", feed)
+    return feed
+
+
+async def _seed_harbor_cup(
+    db: async_sessionmaker[AsyncSession], table_season: str | None = None
+) -> None:
+    """An ESPN soccer league, with a table when ``table_season`` names one."""
+    async with db() as session:
+        session.add(
+            LeagueORM(
+                id=GUARDED_LEAGUE_ID,
+                sport="soccer",
+                name="Harbor Cup",
+                provider="espn",
+                provider_key="soccer/harbor",
+            )
+        )
+        await session.flush()
+        session.add(
+            TeamORM(
+                id="harbor-foxes",
+                league_id=GUARDED_LEAGUE_ID,
+                name="Glimmer Foxes",
+                abbreviation="GLF",
+                provider_key="77",
+                rss_feeds=[],
+            )
+        )
+        if table_season is not None:
+            session.add(StandingsORM(league_id=GUARDED_LEAGUE_ID, season=table_season, rows=[]))
+        await session.commit()
+
+
 async def test_scorers_unknown_league_404(client: AsyncClient) -> None:
     response = await client.get("/api/scorers/unknown-league")
     assert response.status_code == 404
 
 
-async def test_scorers_unregistered_provider_degrades_to_empty(
-    client: AsyncClient,
+@pytest.mark.parametrize("league_id", [LEAGUE_ID, SOCCER_LEAGUE_ID])
+async def test_scorers_asks_only_for_espn_soccer(
+    client: AsyncClient, scorers_feed: _ScorersFeed, league_id: str
 ) -> None:
-    # The seeded soccer league's provider ("mock") is not in the registry:
-    # the route must degrade to an empty board, not 500.
-    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+    """Another sport, or soccer from another source, has no list to ask for."""
+    response = await client.get(f"/api/scorers/{league_id}")
     assert response.status_code == 200
-    payload = response.json()
-    assert payload["league_id"] == SOCCER_LEAGUE_ID
-    assert payload["rows"] == []
+    assert response.json()["league_id"] == league_id
+    assert response.json()["rows"] == []
+    assert scorers_feed.asked == []
 
 
-class _RecordingSummaryProvider:
-    """Provider that records every summary the route asks it for."""
-
-    provider_id = "mock"
-
-    def __init__(self) -> None:
-        self.requested: list[str] = []
-
-    async def get_game_summary(self, league: object, provider_game_key: str) -> GameSummary:
-        self.requested.append(provider_game_key)
-        return GameSummary(
-            game_id=provider_game_key,
-            goals=(Goal(player="Wren Halloway", team="Glimmer Foxes"),),
-        )
-
-
-def _seed_finals(
-    session: AsyncSession, league_id: str, prefix: str, count: int, now: datetime
+async def test_scorers_is_the_whole_season_in_one_request(
+    db: async_sessionmaker[AsyncSession], client: AsyncClient, scorers_feed: _ScorersFeed
 ) -> None:
-    """Add ``count`` FINAL games to ``league_id``, oldest first."""
-    for index in range(count):
-        session.add(
-            GameORM(
-                id=f"mock:{prefix}-{index:04d}",
-                league_id=league_id,
-                home_name="Glimmer Foxes",
-                away_name="Bramblewick Falcons",
-                start_time=now - timedelta(days=count - index),
-                phase="final",
-            )
-        )
+    await _seed_harbor_cup(db, "2026-27 Harbor Cup")
 
-
-async def test_scorers_caps_the_summary_fan_out_to_the_recent_games(
-    db: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The walk costs one upstream summary per FINAL game, so it must be bounded.
-
-    Finished games are never pruned, so an uncapped fan-out grows every
-    matchweek (and across seasons) until a burst rate-limits the provider.
-    The cap keeps the most recent games and reports what it actually walked.
-    """
-    total = scorers_route._MAX_GAMES + 5
-    now = utcnow()
-    async with db() as session:
-        _seed_finals(session, SOCCER_LEAGUE_ID, "ac", total, now)
-        await session.commit()
-
-    provider = _RecordingSummaryProvider()
-    monkeypatch.setitem(registry._providers, "mock", provider)
-
-    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+    response = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
 
     assert response.status_code == 200
     payload = response.json()
-    # Bounded — and the games kept are the most recent ones, not the openers.
-    assert len(provider.requested) == scorers_route._MAX_GAMES
-    assert set(provider.requested) == {f"ac-{index:04d}" for index in range(5, total)}
-    # The count the client sees matches what was actually tallied.
-    assert payload["games_counted"] == scorers_route._MAX_GAMES
-    assert payload["rows"][0]["player"] == "Wren Halloway"
-    assert payload["rows"][0]["goals"] == scorers_route._MAX_GAMES
+    assert payload["season"] == "2026-27 Harbor Cup"
+    assert [(row["rank"], row["player"], row["goals"]) for row in payload["rows"]] == [
+        (1, "Wren Halloway", 15),
+        (2, "Rook Ashby", 9),
+    ]
+    # Only the followed team's scorer stands out.
+    assert [row["highlighted"] for row in payload["rows"]] == [True, False]
+    # And the second look comes from the cache.
+    again = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
+    assert again.json() == payload
+    assert scorers_feed.asked == [("soccer/harbor", None)]
 
 
-async def test_scorers_skips_the_fan_out_entirely_for_non_soccer_leagues(
+@pytest.mark.parametrize("table_season", [None, "Clausura"])
+async def test_scorers_without_a_readable_table_season_is_espns_current_one(
     db: async_sessionmaker[AsyncSession],
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
+    scorers_feed: _ScorersFeed,
+    table_season: str | None,
 ) -> None:
-    """Only soccer summaries carry goals, so no other sport may fan out.
+    await _seed_harbor_cup(db, table_season)
+    payload = (await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")).json()
+    assert payload["season"] == "2026-27 Harbor Cup"
+    assert len(payload["rows"]) == 2
+    assert scorers_feed.asked == [("soccer/harbor", None)]
 
-    A basketball league's finished games would each cost one upstream
-    summary call to tally a guaranteed-empty board; the route must answer
-    from the league row alone.
-    """
-    now = utcnow()
-    async with db() as session:
-        _seed_finals(session, LEAGUE_ID, "vc", 6, now)
-        await session.commit()
 
-    provider = _RecordingSummaryProvider()
-    monkeypatch.setitem(registry._providers, "mock", provider)
+async def test_scorers_follow_the_table_when_espn_has_moved_on(
+    db: async_sessionmaker[AsyncSession], client: AsyncClient, scorers_feed: _ScorersFeed
+) -> None:
+    """The table still shows 2025-26: so does the list beside it."""
+    await _seed_harbor_cup(db, "2025-26 Harbor Cup")
+    scorers_feed.archive[2025] = [_ASHBY]
 
-    response = await client.get(f"/api/scorers/{LEAGUE_ID}")
+    payload = (await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")).json()
+
+    assert payload["season"] == "2025-26 Harbor Cup"
+    assert [row["player"] for row in payload["rows"]] == ["Rook Ashby"]
+    assert scorers_feed.asked == [("soccer/harbor", None), ("soccer/harbor", 2025)]
+
+
+async def test_scorers_before_the_first_goal_do_not_show_last_season(
+    db: async_sessionmaker[AsyncSession], client: AsyncClient, scorers_feed: _ScorersFeed
+) -> None:
+    await _seed_harbor_cup(db, "2027 Harbor Cup")
+
+    response = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
 
     assert response.status_code == 200
-    payload = response.json()
-    assert provider.requested == []
-    assert payload["games_counted"] == 0
-    assert payload["rows"] == []
+    assert response.json()["rows"] == []
+    assert response.json()["season"] == "2027 Harbor Cup"
 
 
-class _FlakySummaryProvider(_RecordingSummaryProvider):
-    """Recording provider whose fetch raises for the game keys in ``down``.
-
-    Every game it does answer has one goal by a scorer named after the game,
-    so a tally shows exactly which summaries made it in.
-    """
-
-    def __init__(self, down: set[str]) -> None:
-        super().__init__()
-        self.down = down
-
-    async def get_game_summary(self, league: object, provider_game_key: str) -> GameSummary:
-        self.requested.append(provider_game_key)
-        if provider_game_key in self.down:
-            raise RuntimeError("boom: upstream summary fetch failed")
-        return GameSummary(
-            game_id=provider_game_key,
-            goals=(Goal(player=f"Scorer {provider_game_key}", team="Glimmer Foxes"),),
-        )
-
-
-_AC_KEYS = {"ac-0000", "ac-0001", "ac-0002"}
-
-
-async def test_scorers_is_503_only_when_every_summary_fetch_failed(
-    db: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_scorers_of_a_campaign_named_for_a_later_year(
+    db: async_sessionmaker[AsyncSession], client: AsyncClient, scorers_feed: _ScorersFeed
 ) -> None:
-    """An outage is not an empty Golden Boot.
+    """World Cup qualifying is "2026" and is played from 2023: the label is
+    matched with ESPN's own, never read as a date."""
+    scorers_feed.season = "2026 World Cup Qualifying - UEFA"
+    await _seed_harbor_cup(db, "2026 World Cup Qualifying - UEFA")
 
-    With every summary failing the tally would be an empty board — a 200
-    that replaces the table on screen.  That is a 503, and it is not cached;
-    as soon as a single summary comes back the walk answers again.
-    """
-    async with db() as session:
-        _seed_finals(session, SOCCER_LEAGUE_ID, "ac", 3, utcnow())
-        await session.commit()
-    provider = _FlakySummaryProvider(down=set(_AC_KEYS))
-    monkeypatch.setitem(registry._providers, "mock", provider)
+    payload = (await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")).json()
 
-    outage = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+    assert len(payload["rows"]) == 2
+    assert scorers_feed.asked == [("soccer/harbor", None)]
+
+
+async def test_scorers_outage_is_503_and_not_cached(
+    db: async_sessionmaker[AsyncSession], client: AsyncClient, scorers_feed: _ScorersFeed
+) -> None:
+    await _seed_harbor_cup(db, "2026-27 Harbor Cup")
+    scorers_feed.down = True
+
+    outage = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
     assert outage.status_code == 503
     assert outage.json() == {"detail": "Upstream provider unavailable"}
+    assert not [key for key in cache._local if key.startswith("scorers:")]
 
-    # One summary back: a partial tally is still an answer.
-    provider.down = {"ac-0000", "ac-0001"}
-    partial = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
-    assert partial.status_code == 200
-    payload = partial.json()
-    assert [(row["player"], row["goals"]) for row in payload["rows"]] == [("Scorer ac-0002", 1)]
-    assert payload["games_counted"] == 3
-    # The failed walk left nothing behind: the second request walked again.
-    assert sorted(provider.requested) == sorted([*_AC_KEYS, *_AC_KEYS])
+    scorers_feed.down = False
+    back = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
+    assert back.status_code == 200
+    assert len(back.json()["rows"]) == 2
 
 
-async def test_scorers_cached_board_is_served_through_an_outage(
-    db: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No Redis in this suite: the board is held in-process for its TTL, so
-    a refresh during an outage gets the stored table, not a 503 or a rewalk."""
-    async with db() as session:
-        _seed_finals(session, SOCCER_LEAGUE_ID, "ac", 3, utcnow())
-        await session.commit()
-    provider = _FlakySummaryProvider(down=set())
-    monkeypatch.setitem(registry._providers, "mock", provider)
-
-    fresh = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
-    assert fresh.status_code == 200
-    assert len(fresh.json()["rows"]) == 3
-
-    provider.down = set(_AC_KEYS)
-    during_outage = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
-
-    assert during_outage.status_code == 200
-    assert during_outage.json() == fresh.json()
-    assert len(provider.requested) == 3  # the walk did not run again
-
-
-async def test_scorers_with_no_finals_is_an_empty_board_not_a_503(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Nothing walked is not "every fetch failed".  A competition with no
-    finished match yet — pre-season, or just followed — has an empty board,
-    and a 503 there would be retried every five minutes for nothing."""
-    provider = _FlakySummaryProvider(down=set())
-    monkeypatch.setitem(registry._providers, "mock", provider)
-
-    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
-
-    assert response.status_code == 200
-    assert response.json()["rows"] == []
-    assert response.json()["games_counted"] == 0
-    assert provider.requested == []
-
-
-class _NoSummaryProvider(_RecordingSummaryProvider):
-    """A provider that answers every game with "no summary" (``None``)."""
-
-    async def get_game_summary(  # type: ignore[override]
-        self, league: object, provider_game_key: str
-    ) -> None:
-        self.requested.append(provider_game_key)
-        return None
-
-
-async def test_scorers_provider_with_no_summaries_is_not_an_outage(
-    db: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``None`` is the provider's ANSWER — it has no summary for the game —
-    and an answer is not a failed fetch: no goals, a 200."""
-    async with db() as session:
-        _seed_finals(session, SOCCER_LEAGUE_ID, "ac", 3, utcnow())
-        await session.commit()
-    provider = _NoSummaryProvider()
-    monkeypatch.setitem(registry._providers, "mock", provider)
-
-    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
-
-    assert response.status_code == 200
-    assert response.json()["rows"] == []
-    assert response.json()["games_counted"] == 3
-    assert len(provider.requested) == 3
-
-
-# --- /scorers and /odds behind the provider's circuit breaker ----------------
+# --- /odds behind the provider's circuit breaker -----------------------------
 
 
 class _GuardedEspnStub:
@@ -428,19 +359,8 @@ class _GuardedEspnStub:
     provider_id = "espn"
 
     def __init__(self) -> None:
-        self.summaries: list[str] = []
         self.odds: list[str] = []
         self.down: set[str] = set()
-
-    async def get_game_summary(self, league: object, provider_game_key: str) -> GameSummary:
-        self.summaries.append(provider_game_key)
-        await asyncio.sleep(0)
-        if provider_game_key in self.down:
-            raise RuntimeError("boom: upstream summary fetch failed")
-        return GameSummary(
-            game_id=provider_game_key,
-            goals=(Goal(player=f"Scorer {provider_game_key}", team="Glimmer Foxes"),),
-        )
 
     async def get_game_odds(self, league: object, provider_game_key: str) -> GameOdds:
         self.odds.append(provider_game_key)
@@ -457,7 +377,7 @@ class _GuardedEspnStub:
 async def guarded_espn(
     db: async_sessionmaker[AsyncSession], seeded: None, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[_GuardedEspnStub]:
-    """An ESPN soccer league — 20 finals, 10 fixtures — behind a fresh breaker."""
+    """An ESPN soccer league with 10 fixtures, behind a fresh breaker."""
     now = utcnow()
     async with db() as session:
         session.add(
@@ -470,17 +390,6 @@ async def guarded_espn(
             )
         )
         await session.flush()
-        for index in range(20):
-            session.add(
-                GameORM(
-                    id=f"espn:f{index:02d}",
-                    league_id=GUARDED_LEAGUE_ID,
-                    home_name="Glimmer Foxes",
-                    away_name="Bramblewick Falcons",
-                    start_time=now - timedelta(days=20 - index),
-                    phase="final",
-                )
-            )
         for index in range(10):
             session.add(
                 GameORM(
@@ -517,47 +426,6 @@ def _open_then_cool_down() -> circuit_breaker.CircuitBreaker:
     assert breaker.opened_at is not None
     breaker.opened_at -= breaker.reset_after + timedelta(seconds=1)
     return breaker
-
-
-async def test_scorers_first_walk_after_a_breaker_cooldown_is_the_whole_board(
-    client: AsyncClient, guarded_espn: _GuardedEspnStub
-) -> None:
-    """ESPN is back, and this request is the first to find out.
-
-    A half-open breaker admits one call.  With the whole walk fired at once
-    that call succeeded and the other nineteen were turned away unasked: a
-    200 "board" of one match, labelled with the full match count and cached
-    for 30 minutes over the table on screen.  The first fetch now goes
-    alone, closes the breaker, and the rest follow.
-    """
-    breaker = _open_then_cool_down()
-
-    response = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
-
-    assert response.status_code == 200
-    assert breaker.state is circuit_breaker.CircuitState.CLOSED
-    assert len(guarded_espn.summaries) == 20
-    assert len(response.json()["rows"]) == 20
-    assert response.json()["games_counted"] == 20
-
-
-async def test_scorers_walk_the_breaker_cut_short_is_503_and_not_cached(
-    client: AsyncClient, guarded_espn: _GuardedEspnStub
-) -> None:
-    """A walk the breaker stopped is an outage, however much got in first.
-
-    Two summaries answer, then ESPN starts failing: five failures open the
-    breaker and the rest of the walk is turned away without being asked.
-    Tallying the two would cache a two-match board for half an hour.
-    """
-    guarded_espn.down = {f"f{index:02d}" for index in range(2, 20)}
-
-    response = await client.get(f"/api/scorers/{GUARDED_LEAGUE_ID}")
-
-    assert response.status_code == 503
-    assert response.json() == {"detail": "Upstream provider unavailable"}
-    assert len(guarded_espn.summaries) < 20  # the breaker did cut it short
-    assert not [key for key in cache._local if key.startswith("scorers:")]
 
 
 async def test_odds_first_batch_after_a_breaker_cooldown_prices_every_game(

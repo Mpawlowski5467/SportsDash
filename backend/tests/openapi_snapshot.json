@@ -2488,10 +2488,6 @@
       },
       "ScorersOut": {
         "properties": {
-          "games_counted": {
-            "title": "Games Counted",
-            "type": "integer"
-          },
           "league_id": {
             "title": "League Id",
             "type": "string"
@@ -2507,12 +2503,22 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "season": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
           }
         },
         "required": [
           "league_id",
-          "league_name",
-          "games_counted"
+          "league_name"
         ],
         "title": "ScorersOut",
         "type": "object"

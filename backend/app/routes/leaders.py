@@ -8,7 +8,7 @@ Two sources, picked by sport:
   your followed teams' rosters), so your guys stand out in the full board.
 * Everything else (e.g. off-season soccer) — a roster-derived board built
   from your FOLLOWED teams' players (soccer's real league-wide board is the
-  box-score Golden Boot in ``routes/scorers``).
+  Golden Boot in ``routes/scorers``).
 
 The roster board also stands in when the ESPN feed has nothing or cannot be
 fetched.  Only when the fetch FAILED and the stored rosters have no stats

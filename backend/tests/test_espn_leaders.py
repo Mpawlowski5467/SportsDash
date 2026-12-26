@@ -102,3 +102,114 @@ async def test_leaders_fetch_failure_raises_instead_of_reading_as_empty(monkeypa
     with pytest.raises(espn_leaders.EspnLeadersError):
         await espn_leaders.fetch_league_leaders("basketball/harbor", Sport.BASKETBALL)
     assert await espn_leaders.fetch_league_leaders("basketball/harbor", Sport.BASKETBALL) == []
+
+
+# --- a soccer season's scorers -------------------------------------------------
+
+
+def _scorer(name: str, goals: object, team: str = "Glimmer Foxes") -> dict:
+    return {
+        "displayValue": "Matches: 16, Goals: 15",
+        "value": goals,
+        "athlete": {
+            "id": "7",
+            "displayName": name,
+            "team": {
+                "id": "77",
+                "displayName": team,
+                "logos": [{"href": "https://a.espncdn.com/i/teamlogos/soccer/500/77.png"}],
+            },
+        },
+    }
+
+
+def _scorers_payload(*entries: object) -> dict:
+    return {
+        "season": {"year": 2026, "displayName": "2026-27 Harbor Cup"},
+        "stats": [
+            {"name": "assistsLeaders", "leaders": [_scorer("Not A Scorer", 12.0)]},
+            {"name": "goalsLeaders", "leaders": list(entries)},
+        ],
+    }
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, reply: httpx.Response) -> list[httpx.Request]:
+    asked: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return reply
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        espn_leaders.httpx,
+        "AsyncClient",
+        lambda **kwargs: real(transport=httpx.MockTransport(answer), **kwargs),
+    )
+    return asked
+
+
+async def test_season_scorers_reads_goals_not_assists(monkeypatch):
+    asked = _serve(
+        monkeypatch,
+        httpx.Response(
+            200, json=_scorers_payload(_scorer("Wren Halloway", 15.0), _scorer("Rook Ashby", 9.0))
+        ),
+    )
+
+    board = await espn_leaders.fetch_season_scorers("soccer/harbor")
+
+    assert board.season == "2026-27 Harbor Cup"
+    assert [(row.player, row.team, row.goals) for row in board.rows] == [
+        ("Wren Halloway", "Glimmer Foxes", 15),
+        ("Rook Ashby", "Glimmer Foxes", 9),
+    ]
+    assert board.rows[0].team_logo_url == "https://a.espncdn.com/i/teamlogos/soccer/500/77.png"
+    assert asked[0].url.path == "/apis/site/v2/sports/soccer/harbor/statistics"
+    assert "season" not in asked[0].url.params
+
+
+async def test_season_scorers_asks_for_a_season_by_year_and_stops_at_the_limit(monkeypatch):
+    asked = _serve(
+        monkeypatch,
+        httpx.Response(200, json=_scorers_payload(*(_scorer(f"P{n}", 5.0) for n in range(9)))),
+    )
+    board = await espn_leaders.fetch_season_scorers("soccer/harbor", 2025, limit=4)
+    assert [row.player for row in board.rows] == ["P0", "P1", "P2", "P3"]
+    assert asked[0].url.params["season"] == "2025"
+
+
+async def test_season_scorers_skips_what_it_cannot_read(monkeypatch):
+    nobody = _scorer("", 4.0)
+    teamless = {"value": 3.0, "athlete": {"displayName": "Free Agent"}}
+    bad = [None, "x", {}, {"value": 2.0}, nobody]
+    bad += [_scorer("Bad Value", value) for value in (None, "4", True, 0.0)]
+    _serve(monkeypatch, httpx.Response(200, json=_scorers_payload(*bad, teamless)))
+
+    board = await espn_leaders.fetch_season_scorers("soccer/harbor")
+
+    assert [(row.player, row.team, row.team_logo_url) for row in board.rows] == [
+        ("Free Agent", "", None)
+    ]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {},
+        {"stats": None},
+        {"stats": [{"name": "goalsLeaders"}]},
+        {"season": {"displayName": "2027 Harbor Cup"}, "stats": []},
+    ],
+)
+async def test_season_scorers_without_a_list_is_empty_not_an_error(monkeypatch, payload):
+    _serve(monkeypatch, httpx.Response(200, json=payload))
+    assert (await espn_leaders.fetch_season_scorers("soccer/harbor")).rows == []
+
+
+@pytest.mark.parametrize("reply", [httpx.Response(502), httpx.Response(200, text="<html>")])
+async def test_season_scorers_outage_raises(monkeypatch, reply):
+    _serve(monkeypatch, reply)
+    with pytest.raises(espn_leaders.EspnLeadersError):
+        await espn_leaders.fetch_season_scorers("soccer/harbor")
