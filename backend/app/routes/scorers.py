@@ -18,6 +18,11 @@ fetches away unasked, whose tally would be however few matches got in
 before it opened.  Both answer 503 and are not cached: the table already on
 screen stays, and the next request walks again.
 
+Only the season in the league's stored table counts.  Finished games are
+never pruned and carry no season of their own, so without that a new
+season would open on last season's scorers.  A league with no stored table
+counts every final it has.
+
 Soccer only: goals are the one summary field parsed exclusively for
 :data:`~app.models.domain.Sport.SOCCER` (see ``providers/espn/summary``),
 so for any other sport the whole walk is upstream traffic spent on a
@@ -28,7 +33,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +45,7 @@ from app.models import convert, domain
 from app.providers import registry
 from app.schemas import ScorerOut, ScorersOut
 from app.services import cache, circuit_breaker, repository
+from app.timeutil import UTC, ensure_utc
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +65,26 @@ _MAX_GAMES = 120
 
 _league_from_row = convert.league_from_row
 
+# "2026-27 English Premier League", "2027 Swedish Allsvenskan", "2026".
+_SEASON_LABEL_RE = re.compile(r"\s*((?:19|20)\d{2})(?!\d)([-/–]\d{2})?")
+
+
+def _season_start(label: str | None) -> datetime | None:
+    """The day a table's season begins, from its label; None when unreadable.
+
+    A season named for one year begins on January 1st of it, one named for
+    two on July 1st of the first: the summer break, between the last playoff
+    of one season and the first match of the next.
+
+    There is no matching end.  A cup named for one year can finish in the
+    next (an Africa Cup of Nations does), and the next season's own table
+    replaces this one before its matches do any harm.
+    """
+    match = _SEASON_LABEL_RE.match(label or "")
+    if match is None:
+        return None
+    return datetime(int(match[1]), 7 if match[2] else 1, 1, tzinfo=UTC)
+
 
 @router.get("/scorers/{league_id}", response_model=ScorersOut)
 async def scorers(league_id: str, session: AsyncSession = Depends(get_session)) -> ScorersOut:
@@ -71,14 +99,18 @@ async def scorers(league_id: str, session: AsyncSession = Depends(get_session)) 
     if league.sport is not domain.Sport.SOCCER:
         return ScorersOut(league_id=league.id, league_name=league.name, games_counted=0)
 
+    table = await repository.get_standings(session, league_id)
+    season_start = _season_start(table.season) if table is not None else None
     final_games = [
         game
         for game in await repository.list_league_games(session, league_id)
         if game.phase == domain.GamePhase.FINAL.value
+        and (season_start is None or ensure_utc(game.start_time) >= season_start)
     ]
-    # Keyed on the FULL final count so a newly finished match still busts the
-    # cache once the cap below has bitten.
-    cache_key = f"scorers:{league_id}:{len(final_games)}"
+    # Keyed on the season, and on its FULL final count so a newly finished
+    # match still busts the cache once the cap below has bitten.
+    season_key = season_start.date().isoformat() if season_start is not None else "all"
+    cache_key = f"scorers:{league_id}:{season_key}:{len(final_games)}"
     cached = await cache.cache_get_json(cache_key)
     if cached is not None:
         return ScorersOut(**cached)

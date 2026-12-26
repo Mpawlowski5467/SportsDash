@@ -2398,10 +2398,16 @@ removed.
   walk would grow every matchweek and again every season until the burst
   rate-limited ESPN and opened the circuit breaker for the whole app.
   `games_counted` therefore reports the games **actually tallied** (≤ 120),
-  not the league's total stored finals. Cached through `services/cache`
-  (`scorers:{league_id}:{n}`, 30min TTL) where `n` is the FULL final count,
-  *not* the capped one, so a newly finished match still busts the cache once
-  the cap has bitten. A league whose provider isn't registered returns an
+  not the league's total stored finals. **Only the season of the league's
+  stored table is counted** (2026-12-26): games carry no season and finals
+  are never pruned, so the walk takes the finals from January 1st of a
+  one-year label ("2027 Swedish Allsvenskan") or July 1st of a two-year
+  one ("2026-27 …"). Before a season's first match the board is therefore
+  empty rather than last season's. No stored table, or a label with no
+  year, counts every final. Cached through `services/cache`
+  (`scorers:{league_id}:{season start}:{n}`, 30min TTL) where `n` is the
+  season's FULL final count, *not* the capped one, so a newly finished match
+  still busts the cache once the cap has bitten. A league whose provider isn't registered returns an
   empty `ScorersOut` with `games_counted=0` rather than an error. **503
   when every summary fetch of the walk failed, or the circuit breaker
   turned any of them away** (2026-10-11 — see *An

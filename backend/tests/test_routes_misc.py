@@ -30,7 +30,7 @@ from app.providers import espn_leaders, espn_playoffs, registry
 from app.routes import router as api_router
 from app.routes import scorers as scorers_route
 from app.services import cache, circuit_breaker
-from app.timeutil import utcnow
+from app.timeutil import UTC, utcnow
 
 LEAGUE_ID = "violet-circuit"
 GOLF_LEAGUE_ID = "gilded-links"
@@ -254,6 +254,111 @@ async def test_scorers_caps_the_summary_fan_out_to_the_recent_games(
     assert payload["games_counted"] == scorers_route._MAX_GAMES
     assert payload["rows"][0]["player"] == "Wren Halloway"
     assert payload["rows"][0]["goals"] == scorers_route._MAX_GAMES
+
+
+async def _seed_season(
+    db: async_sessionmaker[AsyncSession], label: str, finals: dict[str, datetime]
+) -> None:
+    """Give the soccer league a table named ``label`` and finals at given times."""
+    async with db() as session:
+        table = await session.get(StandingsORM, SOCCER_LEAGUE_ID)
+        if table is None:
+            session.add(StandingsORM(league_id=SOCCER_LEAGUE_ID, season=label, rows=[]))
+        else:
+            table.season = label
+        for key, start_time in finals.items():
+            session.add(
+                GameORM(
+                    id=f"mock:{key}",
+                    league_id=SOCCER_LEAGUE_ID,
+                    home_name="Glimmer Foxes",
+                    away_name="Bramblewick Falcons",
+                    start_time=start_time,
+                    phase="final",
+                )
+            )
+        await session.commit()
+
+
+async def test_scorers_before_the_first_match_does_not_show_last_season(
+    db: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The table has moved on to 2027; the stored finals are all from 2026."""
+    await _seed_season(
+        db,
+        "2027 Azure Coast Cup",
+        {"jul": datetime(2026, 7, 20, tzinfo=UTC), "dec": datetime(2026, 12, 31, 23, tzinfo=UTC)},
+    )
+    provider = _RecordingSummaryProvider()
+    monkeypatch.setitem(registry._providers, "mock", provider)
+
+    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["rows"] == []
+    assert response.json()["games_counted"] == 0
+    assert provider.requested == []
+
+
+async def test_scorers_counts_only_the_season_of_the_table(
+    db: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cross-year season runs from the summer: May is last season's."""
+    await _seed_season(
+        db,
+        "2026-27 Azure Coast League",
+        {
+            "may": datetime(2026, 5, 24, tzinfo=UTC),
+            "aug": datetime(2026, 8, 15, tzinfo=UTC),
+            "feb": datetime(2027, 2, 6, tzinfo=UTC),
+        },
+    )
+    provider = _RecordingSummaryProvider()
+    monkeypatch.setitem(registry._providers, "mock", provider)
+
+    response = await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+
+    assert response.json()["games_counted"] == 2
+    assert sorted(provider.requested) == ["aug", "feb"]
+
+
+async def test_scorers_board_is_not_reused_for_another_season(
+    db: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two seasons with one final each must not share a cached board."""
+    provider = _RecordingSummaryProvider()
+    monkeypatch.setitem(registry._providers, "mock", provider)
+    await _seed_season(db, "2026 Azure Coast Cup", {"old": datetime(2026, 9, 1, tzinfo=UTC)})
+    await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+    await _seed_season(db, "2027 Azure Coast Cup", {"new": datetime(2027, 4, 1, tzinfo=UTC)})
+    await client.get(f"/api/scorers/{SOCCER_LEAGUE_ID}")
+
+    assert provider.requested == ["old", "new"]
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("2027 Swedish Allsvenskan", datetime(2027, 1, 1, tzinfo=UTC)),
+        ("2026", datetime(2026, 1, 1, tzinfo=UTC)),
+        ("2026-27 English Premier League", datetime(2026, 7, 1, tzinfo=UTC)),
+        ("2026/2027", datetime(2026, 7, 1, tzinfo=UTC)),
+        ("Clausura", None),
+        ("0000", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_scorers_season_start_comes_from_the_table_label(
+    label: str | None, expected: datetime | None
+) -> None:
+    assert scorers_route._season_start(label) == expected
 
 
 async def test_scorers_skips_the_fan_out_entirely_for_non_soccer_leagues(
