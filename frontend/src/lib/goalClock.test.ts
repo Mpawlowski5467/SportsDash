@@ -14,7 +14,7 @@ const goal = (minute: string | null, more: Partial<Goal> = {}): Goal => ({
 
 describe("goalClock", () => {
   it("draws ninety minutes with room for added time after each half", () => {
-    const clock = goalClock([goal("7'"), goal("73'")], 2);
+    const clock = goalClock([goal("7'"), goal("73'")], false);
     // 45 + 10 + 45 + 10 minutes.
     expect(clock.marks.map(({ label }) => label)).toEqual(["0'", "45'", "90'"]);
     expect(clock.marks[2].left).toBeCloseTo((100 * 100) / 110);
@@ -25,7 +25,7 @@ describe("goalClock", () => {
 
   it("puts added time between the halves, in the order it was played", () => {
     const minutes = ["45'", "45'+5'", "46'", "90'", "90'+8'"];
-    const clock = goalClock(minutes.map((minute) => goal(minute)), 2);
+    const clock = goalClock(minutes.map((minute) => goal(minute)), false);
     const places = minutes.map((minute) => clock.place(minute) as number);
     expect(places).toEqual([...places].sort((a, b) => a - b));
     expect(new Set(places).size).toBe(minutes.length);
@@ -36,7 +36,7 @@ describe("goalClock", () => {
   });
 
   it("makes room for a goal later than the usual added time", () => {
-    const clock = goalClock([goal("90'+14'"), goal("12'")], 2);
+    const clock = goalClock([goal("90'+14'"), goal("12'")], false);
     // 45 + 10 + 45 + 15: the goal is a minute short of the end, not on it.
     expect(clock.place("90'+14'")).toBeCloseTo((100 * 114) / 115);
     expect(clock.place("12'")).toBeCloseTo((100 * 12) / 115);
@@ -44,7 +44,7 @@ describe("goalClock", () => {
 
   it("adds extra time when a goal was scored in it", () => {
     const minutes = ["29'", "59'", "92'", "103'", "111'", "120'+5'"];
-    const clock = goalClock(minutes.map((minute) => goal(minute)), 2);
+    const clock = goalClock(minutes.map((minute) => goal(minute)), false);
     expect(clock.marks.map(({ label }) => label)).toEqual(["0'", "45'", "90'", "105'", "120'"]);
     const places = minutes.map((minute) => clock.place(minute) as number);
     expect(places).toEqual([...places].sort((a, b) => a - b));
@@ -52,12 +52,12 @@ describe("goalClock", () => {
   });
 
   it("adds extra time when it was played without a goal", () => {
-    expect(goalClock([goal("42'")], 4).marks).toHaveLength(5);
-    expect(goalClock([goal("42'")], 2).marks).toHaveLength(3);
+    expect(goalClock([goal("42'")], true).marks).toHaveLength(5);
+    expect(goalClock([goal("42'")], false).marks).toHaveLength(3);
   });
 
   it("does not place a minute it cannot read", () => {
-    const clock = goalClock([goal(null), goal("HT")], 2);
+    const clock = goalClock([goal(null), goal("HT")], false);
     expect(clock.place(null)).toBeNull();
     expect(clock.place("HT")).toBeNull();
     expect(clock.place("12")).toBeCloseTo((100 * 12) / 110);

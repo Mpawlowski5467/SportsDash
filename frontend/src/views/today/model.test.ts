@@ -442,6 +442,16 @@ describe("line score", () => {
     expect(line?.columns[1].current).toBe(true);
   });
 
+  it("marks a shootout that follows ninety minutes as the period being played", () => {
+    const line = lineScoreOf(
+      game({ sport: "soccer", phase: "in_progress", period: 5 }),
+      summary({
+        periods: ["1st", "2nd", "Pens"].map((label) => ({ label, away: 0, home: 0 })),
+      }),
+    );
+    expect(line?.columns.map((c) => c.current)).toEqual([false, false, true]);
+  });
+
   it("is absent when the provider sent no periods", () => {
     expect(lineScoreOf(game(), null)).toBeNull();
     expect(lineScoreOf(game(), summary({ periods: [] }))).toBeNull();

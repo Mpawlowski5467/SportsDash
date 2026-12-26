@@ -202,12 +202,17 @@ def _parse_summary_state(data: Any, league: League, provider_game_key: str) -> G
 # ---------------------------------------------------------------------------
 
 
+# A soccer shootout is always the fifth entry of the line score, after two
+# halves and two periods of extra time.
+_SOCCER_SHOOTOUT = 5
+
+
 def _box_period_label(sport: Sport, index: int, count: int) -> str:
     """Column label for the ``index``-th period (0-based) of ``count`` total.
 
     Per sport: basketball/football ``Q1..Q4`` then ``OT`` (regulation is 4
     quarters), hockey ``P1..P3`` then ``OT``, soccer ``1st``/``2nd`` halves
-    then ``ET``, tennis/volleyball ``Set n``, baseball the inning number.
+    then ``ET``, ``ET2`` and ``Pens``, tennis/volleyball ``Set n``, baseball the inning number.
     Anything beyond regulation collapses to a single ``OT`` (or ``2OT`` …
     when several overtime columns are present), matching the live-state
     ``period_label`` convention.
@@ -224,7 +229,8 @@ def _box_period_label(sport: Sport, index: int, count: int) -> str:
             return "1st"
         if number == 2:
             return "2nd"
-        # A third+ column is extra time (penalties show up as a final col).
+        if number == _SOCCER_SHOOTOUT:
+            return "Pens"
         extra = number - 2
         return "ET" if extra == 1 else f"ET{extra}"
     if sport in (Sport.TENNIS, Sport.VOLLEYBALL):
@@ -235,7 +241,25 @@ def _box_period_label(sport: Sport, index: int, count: int) -> str:
     return str(number)
 
 
-def _parse_period_scores(competition: dict[str, Any], sport: Sport) -> list[PeriodScore]:
+def _went_straight_to_penalties(events: Any) -> bool:
+    """Whether a soccer shootout followed 90 minutes, from the ``keyEvents``.
+
+    True only when the events cover the shootout and have none from extra
+    time.  A feed too thin to list the shootout proves nothing.
+    """
+    if not isinstance(events, list):
+        return False
+    periods = {
+        _coerce_int(event["period"].get("number"))
+        for event in events
+        if isinstance(event, dict) and isinstance(event.get("period"), dict)
+    }
+    return _SOCCER_SHOOTOUT in periods and not periods & {3, 4}
+
+
+def _parse_period_scores(
+    competition: dict[str, Any], sport: Sport, events: Any = None
+) -> list[PeriodScore]:
     """Per-period line scores for both sides from the summary header.
 
     ESPN ships one ``linescores`` entry per period on each competitor; the
@@ -243,6 +267,10 @@ def _parse_period_scores(competition: dict[str, Any], sport: Sport) -> list[Peri
     with a per-sport column label.  A side that played fewer periods (e.g.
     a home team that skips the bottom of the 9th) is padded with 0 so the
     columns stay aligned.  Returns ``[]`` when no usable linescores exist.
+
+    ``events`` are a soccer summary's ``keyEvents``.  In a cup that goes
+    straight from 90 minutes to penalties ESPN still sends extra time, as
+    zeros; those columns are left out when the events show it was not played.
     """
     competitors = competition.get("competitors")
     if not isinstance(competitors, list):
@@ -256,8 +284,20 @@ def _parse_period_scores(competition: dict[str, Any], sport: Sport) -> list[Peri
     count = max(len(home_lines), len(away_lines))
     if count <= 0:
         return []
+    skipped: tuple[int, ...] = ()
+    if sport is Sport.SOCCER and count >= _SOCCER_SHOOTOUT:
+        if _went_straight_to_penalties(events):
+            skipped = (2, 3)
+        # The entry is the goals and the kicks added up in some competitions;
+        # ``shootoutScore`` is always the kicks alone.
+        for side, lines in ((home, home_lines), (away, away_lines)):
+            kicks = _coerce_int(side.get("shootoutScore"))
+            if kicks is not None and len(lines) >= _SOCCER_SHOOTOUT:
+                lines[_SOCCER_SHOOTOUT - 1] = kicks
     periods: list[PeriodScore] = []
     for index in range(count):
+        if index in skipped:
+            continue
         home_pts = home_lines[index] if index < len(home_lines) else 0
         away_pts = away_lines[index] if index < len(away_lines) else 0
         periods.append(
@@ -831,7 +871,7 @@ def _parse_game_summary(data: Any, league: League, provider_game_key: str) -> Ga
             away = _find_side(competitors, "away")
         if home is None or away is None:
             return None
-        periods = _parse_period_scores(competition, league.sport)
+        periods = _parse_period_scores(competition, league.sport, data.get("keyEvents"))
         performers = _parse_performers(data, competition)
         team_stats = _parse_team_stats(data.get("boxscore"), league.sport)
         goals = _parse_goals(data) if league.sport is Sport.SOCCER else []

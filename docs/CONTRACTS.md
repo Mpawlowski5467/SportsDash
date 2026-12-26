@@ -2395,11 +2395,18 @@ removed.
   player with their minutes and "(pen)" or "(own goal)". Each half is as
   long as its minutes plus shaded added time, which grows for a goal later
   than the usual room (90+14 has happened). Extra time is drawn when there
-  are more than two periods or a goal after 90'. An own goal is on the
+  is an "ET" period or a goal after 90'. An own goal is on the
   strip of the team it counts for, under its scorer's name. Nothing is drawn
   without goals, nor when a goal's `team` is neither side's name: a partial
   list would read as a whole one. The strip is hidden from assistive
   technology, which reads the names under a heading per team.
+- **Soccer's period labels** (2026-12-26): "1st", "2nd", "ET", "ET2" and
+  "Pens". A shootout is always the fifth entry of ESPN's line score and was
+  labelled "ET3". Its numbers are the kicks scored (`shootoutScore`; the
+  entry itself adds the goals in some competitions) and are not part of the
+  totals. In a cup that goes from 90 minutes to penalties ESPN sends extra
+  time as zeros, so "ET" and "ET2" are left out when `keyEvents` cover the
+  shootout (period 5) and have nothing from periods 3 and 4.
 - `GET /api/scorers/{league_id}` (`ScorersOut`): the top 30 scorers of a
   soccer season; 404 on an unknown league. **Replaced 2026-12-26**: the list
   is ESPN's own (`espn_leaders.fetch_season_scorers`, `site.api.espn.com

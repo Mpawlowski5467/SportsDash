@@ -1832,6 +1832,77 @@ def test_game_summary_hockey_period_labels() -> None:
     assert summary.away_total == 1
 
 
+def _shootout_summary(event_periods: list[int], kicks: tuple[int, int] | None = (4, 3)) -> Any:
+    """A 1-1 soccer match settled on penalties, with events in some periods."""
+    data = _final_summary(
+        event_id="9400300",
+        status_name="STATUS_FINAL_PEN",
+        home_score="1",
+        away_score="1",
+        home_linescores=["1", "0", "0", "0", "4"],
+        away_linescores=["0", "1", "0", "0", "3"],
+    )
+    data["keyEvents"] = [{"period": {"number": number}} for number in event_periods]
+    if kicks is not None:
+        home, away = data["header"]["competitions"][0]["competitors"]
+        home["shootoutScore"], away["shootoutScore"] = map(float, kicks)
+    return data
+
+
+def test_game_summary_soccer_shootout_after_extra_time() -> None:
+    data = _shootout_summary([1, 2, 3, 4, 5])
+    summary = _parse_game_summary(data, SOCCER_LEAGUE, "9400300")
+    assert summary is not None
+    assert [p.label for p in summary.periods] == ["1st", "2nd", "ET", "ET2", "Pens"]
+    assert (summary.periods[-1].home, summary.periods[-1].away) == (4, 3)
+    # The kicks do not count towards the score.
+    assert (summary.home_total, summary.away_total) == (1, 1)
+
+
+def test_game_summary_soccer_shootout_without_extra_time() -> None:
+    """ESPN sends extra time as zeros in a cup that has none."""
+    summary = _parse_game_summary(_shootout_summary([1, 2, 5]), SOCCER_LEAGUE, "9400300")
+    assert summary is not None
+    assert [(p.label, p.home, p.away) for p in summary.periods] == [
+        ("1st", 1, 0),
+        ("2nd", 0, 1),
+        ("Pens", 4, 3),
+    ]
+
+
+@pytest.mark.parametrize("event_periods", [[], [1, 2]])
+def test_game_summary_soccer_keeps_extra_time_it_cannot_rule_out(event_periods: list[int]) -> None:
+    summary = _parse_game_summary(_shootout_summary(event_periods), SOCCER_LEAGUE, "9400300")
+    assert summary is not None
+    assert [p.label for p in summary.periods] == ["1st", "2nd", "ET", "ET2", "Pens"]
+
+
+def test_game_summary_soccer_shootout_counts_the_kicks_alone() -> None:
+    """Some competitions add the goals to the fifth entry of the line score."""
+    data = _shootout_summary([1, 2, 5], kicks=(3, 2))
+    summary = _parse_game_summary(data, SOCCER_LEAGUE, "9400300")
+    assert summary is not None
+    assert (summary.periods[-1].home, summary.periods[-1].away) == (3, 2)
+    # Without the separate count, the entry is what there is.
+    summary = _parse_game_summary(_shootout_summary([1, 2, 5], None), SOCCER_LEAGUE, "9400300")
+    assert summary is not None
+    assert (summary.periods[-1].home, summary.periods[-1].away) == (4, 3)
+
+
+def test_game_summary_soccer_extra_time_without_a_shootout() -> None:
+    data = _final_summary(
+        event_id="9400301",
+        status_name="STATUS_FINAL_AET",
+        home_score="2",
+        away_score="1",
+        home_linescores=["1", "0", "0", "1"],
+        away_linescores=["0", "1", "0", "0"],
+    )
+    summary = _parse_game_summary(data, SOCCER_LEAGUE, "9400301")
+    assert summary is not None
+    assert [p.label for p in summary.periods] == ["1st", "2nd", "ET", "ET2"]
+
+
 def test_game_summary_basketball_overtime_label() -> None:
     data = _final_summary(
         event_id="9100210",
