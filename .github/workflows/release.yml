@@ -5,8 +5,8 @@ name: Release desktop app
 # Release for the tag.
 #
 # NOTE: without an Apple Developer ID the app is ad-hoc signed — users must
-# right-click → Open past Gatekeeper (see docs/desktop.md, and the
-# code-signing item on ROADMAP.md).
+# click Open Anyway in System Settings → Privacy & Security (see
+# docs/desktop.md, and the code-signing item on ROADMAP.md).
 
 on:
   push:

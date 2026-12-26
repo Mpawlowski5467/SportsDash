@@ -44,6 +44,16 @@ pytest -q                          # ~5s, fully hermetic (no network)
 bun run typecheck && bun run lint && bun run test && bun run build
 ```
 
+A PR that touches the macOS shell also runs its Rust tests, on a Mac
+(`.github/workflows/desktop-shell.yml`). Tauri's build script wants the
+frontend and the frozen backend in place, so run `scripts/build-desktop.sh`
+once, or make empty ones the way the workflow does:
+
+```sh
+# desktop shell (from frontend/src-tauri/, on macOS)
+cargo test --locked
+```
+
 CI also reruns the whole backend suite against real Postgres — if your
 change touches the database layer, remember SQLite is forgiving where
 Postgres is not: it returns **naive** datetimes where asyncpg returns
@@ -153,7 +163,8 @@ names the file you actually have to edit:
    (`SportsDash-dmg`) *without* creating a release, so a build that only
    breaks on the macOS runner is caught before a tag exists. Locally,
    `./scripts/build-desktop.sh` does the same thing on your own machine.
-5. **Commit, push to `main`, wait for green CI.**
+5. **Commit, push to `main`, wait for green CI** and for *Desktop shell*, which
+   the bump in `Cargo.toml` starts.
 6. **Tag and push:**
 
    ```sh
