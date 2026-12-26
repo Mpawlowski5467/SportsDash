@@ -70,7 +70,7 @@ export function useTeamCodes(): Record<string, string> {
 
 /**
  * The top of the league's leaders board on the Standings page: the Golden
- * Boot where finished matches have goals to count, else the stat board.
+ * Boot where the season has scorers, else the stat board.
  * Each bar is the row's value as a share of the leader's; the first three
  * rows are drawn in the spot colour. Renders nothing for a league with no
  * board (the Leaders sub-view says why).

@@ -3,8 +3,8 @@
 The standard scoreboard/standings feeds carry no league leaders, but
 ``site.web.api.espn.com/.../statistics/byathlete`` ranks every qualified
 athlete by a sortable stat.  We pull one headline stat per sport (NBA
-points, MLB home runs, NHL points) — soccer has no athlete-stats feed
-there, so it uses the box-score Golden Boot instead (``routes/scorers``).
+points, MLB home runs, NHL points).  Soccer has no athletes there; its season
+scorers come from another feed (:func:`fetch_season_scorers`).
 
 The response shape: a top-level ``categories[]`` defines each category's
 ordered ``labels`` (e.g. offensive → PTS, FGM, …); each athlete's
@@ -27,6 +27,7 @@ from app.models.domain import Sport
 logger = logging.getLogger(__name__)
 
 _WEB_BASE = "https://site.web.api.espn.com/apis/common/v3/sports"
+_SITE_BASE = "https://site.api.espn.com/apis/site/v2/sports"
 
 # sport -> (sort key, category name, display label, unit shown on the board)
 _SPECS: dict[Sport, tuple[str, str, str, str]] = {
@@ -45,6 +46,20 @@ class LeaderEntry:
     value: float
     stat_label: str  # unit shown (e.g. "PPG", "HR")
     photo_url: str | None = None
+
+
+@dataclass(frozen=True)
+class SeasonScorer:
+    player: str
+    team: str  # ESPN full team name, as the standings spell it
+    goals: int
+    team_logo_url: str | None = None
+
+
+@dataclass(frozen=True)
+class SeasonScorers:
+    season: str | None  # ESPN's CURRENT season, whichever one was asked for
+    rows: list[SeasonScorer]
 
 
 class EspnLeadersError(Exception):
@@ -87,6 +102,82 @@ def _value_at(athlete_block, category: str, index: int) -> float | None:
     return None
 
 
+async def _get_json(url: str, params: dict[str, str], provider_key: str) -> object:
+    """The decoded reply; :class:`EspnLeadersError` when there is none."""
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0),
+            headers=useragent.headers(),
+            follow_redirects=True,
+        ) as client:
+            response = await client.get(url, params=params)
+            response.raise_for_status()
+            return response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("espn_leaders: fetch failed for %s", provider_key, exc_info=True)
+        raise EspnLeadersError(f"Failed to fetch ESPN leaders for {provider_key!r}: {exc}") from exc
+
+
+async def fetch_season_scorers(
+    provider_key: str, season: int | None = None, limit: int = 30
+) -> SeasonScorers:
+    """A soccer competition's top ``limit`` scorers over a whole season.
+
+    ESPN's current season, or the one keyed ``season``: the year it starts
+    in.  No rows means nobody has scored in it yet, or ESPN keeps no list for
+    the competition; a failed fetch raises :class:`EspnLeadersError`.
+    """
+    params = {"region": "us", "lang": "en"}
+    if season is not None:
+        params["season"] = str(season)
+    data = await _get_json(f"{_SITE_BASE}/{provider_key}/statistics", params, provider_key)
+    if not isinstance(data, dict):
+        return SeasonScorers(None, [])
+    current = data.get("season")
+    label = current.get("displayName") if isinstance(current, dict) else None
+
+    stats = data.get("stats")
+    entries: object = None
+    for stat in stats if isinstance(stats, list) else ():
+        if isinstance(stat, dict) and stat.get("name") == "goalsLeaders":
+            entries = stat.get("leaders")
+            break
+    rows = [
+        row
+        for entry in (entries if isinstance(entries, list) else ())
+        if (row := _parse_scorer(entry)) is not None
+    ]
+    return SeasonScorers(label if isinstance(label, str) and label else None, rows[:limit])
+
+
+def _parse_scorer(entry: object) -> SeasonScorer | None:
+    """One ``goalsLeaders`` entry; None without a name, or without a goal."""
+    athlete = entry.get("athlete") if isinstance(entry, dict) else None
+    if not isinstance(entry, dict) or not isinstance(athlete, dict):
+        return None
+    name = athlete.get("displayName")
+    value = entry.get("value")
+    if not (isinstance(name, str) and name) or isinstance(value, bool):
+        return None
+    if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 1:
+        return None
+    team = athlete.get("team")
+    team = team if isinstance(team, dict) else {}
+    team_name = team.get("displayName")
+    logos = team.get("logos")
+    logo = (
+        logos[0].get("href")
+        if isinstance(logos, list) and logos and isinstance(logos[0], dict)
+        else None
+    )
+    return SeasonScorer(
+        player=name,
+        team=team_name if isinstance(team_name, str) else "",
+        goals=int(value),
+        team_logo_url=logo if isinstance(logo, str) and logo.startswith("https://") else None,
+    )
+
+
 async def fetch_league_leaders(
     provider_key: str, sport: Sport, limit: int = 30
 ) -> list[LeaderEntry]:
@@ -103,18 +194,7 @@ async def fetch_league_leaders(
     sort_key, category, label, unit = spec
     url = f"{_WEB_BASE}/{provider_key}/statistics/byathlete"
     params = {"limit": str(limit), "sort": sort_key, "region": "us", "lang": "en"}
-    try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(15.0),
-            headers=useragent.headers(),
-            follow_redirects=True,
-        ) as client:
-            response = await client.get(url, params=params)
-            response.raise_for_status()
-            data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("espn_leaders: fetch failed for %s", provider_key, exc_info=True)
-        raise EspnLeadersError(f"Failed to fetch ESPN leaders for {provider_key!r}: {exc}") from exc
+    data = await _get_json(url, params, provider_key)
     if not isinstance(data, dict):
         return []
 

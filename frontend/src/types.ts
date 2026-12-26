@@ -402,7 +402,7 @@ export interface Scorer {
 export interface Scorers {
   league_id: string;
   league_name: string;
-  games_counted: number;
+  season: string | null; // the season the goals are from, as the provider names it
   rows: Scorer[];
 }
 

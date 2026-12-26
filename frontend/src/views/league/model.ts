@@ -11,7 +11,7 @@
 
 import { countWord } from "../../lib/labels";
 import { ordinal } from "../../lib/periodLabel";
-import { seasonKeys, seasonToken } from "../../lib/seasons";
+import { seasonKeys, seasonTitle, seasonToken } from "../../lib/seasons";
 import { formatShortDate, localDateKey, localKeyFromDate } from "../../lib/time";
 import type {
   BracketSeries,
@@ -542,7 +542,7 @@ export interface BoardRow {
 }
 
 export interface Board {
-  /** `scorers` is goals tallied from finished matches; `stat` the stat board. */
+  /** `scorers` is a soccer season's top scorers; `stat` the stat board. */
   kind: "scorers" | "stat";
   /** The section tab. */
   title: string;
@@ -574,8 +574,8 @@ function statTitle(sport: Sport, unit: string): string {
 }
 
 /**
- * The league's leaders board: the Golden Boot when finished matches have
- * goals to count, otherwise the stat board. Null when neither has a row.
+ * The league's leaders board: the Golden Boot when the season has scorers,
+ * otherwise the stat board. Null when neither has a row.
  *
  * The stat board is league-wide only for the leagues the provider ranks
  * (it then lists players of teams that are not followed, whose `team_id`
@@ -587,12 +587,11 @@ export function leadersBoard(
   leaders: StatLeaders | undefined,
 ): Board | null {
   if (scorers !== undefined && scorers.rows.length > 0) {
-    const games = scorers.games_counted;
     return {
       kind: "scorers",
       title: "Golden Boot",
       unit: "Goals",
-      source: `${games} ${plural(games, "match", "matches")} counted`,
+      source: seasonTitle(scorers.season) ?? "This season",
       leagueWide: false,
       photos: false,
       rows: scorers.rows.map((row) => ({

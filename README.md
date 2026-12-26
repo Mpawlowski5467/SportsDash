@@ -90,7 +90,7 @@ screenshots from a running app.
   conference/division grouping, the league's top-ten leaders beside them,
   and a panel for each team you follow there (record, place, form, next up).
 - **Leaders** — league-wide stat leaders (points, home runs, goals…), with
-  the soccer Golden Boot derived from match scorers. Your players highlighted.
+  the whole season's Golden Boot for soccer. Your players highlighted.
 - **Bracket** — soccer cup knockouts (e.g. the World Cup) and the US leagues'
   best-of-N **playoff series** (NBA/NHL/MLB), grouped by round through the
   finals.

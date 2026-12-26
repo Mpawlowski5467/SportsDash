@@ -491,8 +491,7 @@ def _parse_goals(data: Any) -> list[Goal]:
 
     Each scoring play carries the scorer in ``participants[0].athlete`` and
     the team in ``team``; own goals (detected from the event text) are kept
-    but flagged so the Golden Boot can exclude them. Returns ``[]`` for
-    sports/payloads without goal events.
+    but flagged. Returns ``[]`` for sports/payloads without goal events.
     """
     if not isinstance(data, dict):
         return []

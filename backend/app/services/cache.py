@@ -53,9 +53,8 @@ _LOCAL_PREFIXES = (
     "history:results:",  # services/season_results.py — a team-season, 6 h / 7 d
 )
 # Entry cap for the in-process store.  Expiry is only checked on read, so a
-# key nobody asks for again (yesterday's forecast, a finished game's odds, a
-# scorers key superseded by a new final count) sits there until it is the
-# least recently used entry and a write pushes it out — this cap is what
+# key nobody asks for again (yesterday's forecast, a finished game's odds, last
+# season's scorers) sits there until it is the least recently used entry and a write pushes it out — this cap is what
 # bounds those.  A display following some 20 whole leagues holds about 400
 # venue forecasts for the map plus a few hundred odds, calendar-weather and
 # team-season keys, under 1,000 live entries, and a refresh rewrites its key
