@@ -383,7 +383,8 @@ export function gapBehind(
  * The note beside a table's tab: "Tampa Bay Rays ahead by 2.5 games ·
  * Athletics 10 back". Points for the sports ranked on points. The followed
  * teams in the table are named with their own gap. Null when the table is
- * not a race, has one row, or the payload cannot say.
+ * not a race, has one row, or the payload cannot say, and before its first
+ * game, when every team is level on nothing.
  *
  * "Ahead by", not "leads by": only full names are sent, and a verb would
  * have to agree with "Rays" and with "Manchester City" alike.
@@ -396,6 +397,7 @@ export function leadNote(
   const unit = raceUnit(sport);
   const [leader, second] = rows;
   if (unit === null || leader === undefined || second === undefined) return null;
+  if (!anyPlayed(rows)) return null;
   const one = unit === "games" ? "game" : "point";
   const parts: string[] = [];
   const named = new Set<StandingRow>([leader]);
