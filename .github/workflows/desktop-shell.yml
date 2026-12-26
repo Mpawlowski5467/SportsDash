@@ -1,0 +1,47 @@
+name: Desktop shell
+
+# The Rust tests of the macOS shell (frontend/src-tauri). They are not part of
+# ci.yml because the shell's macOS code only compiles on a Mac, and a macOS
+# runner can take minutes to be assigned: only a change to the shell waits for
+# one. A version bump changes Cargo.toml, so every release runs this too.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/src-tauri/**"
+      - ".github/workflows/desktop-shell.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/src-tauri/**"
+      - ".github/workflows/desktop-shell.yml"
+
+# Cancel superseded runs of the same branch/PR.
+concurrency:
+  group: desktop-shell-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-tests:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+      # Tauri's build script wants the frontend and the frozen backend that
+      # tauri.conf.json names. Both are build output and no test reads them,
+      # so empty ones do.
+      - name: Stand in for the build output
+        run: |
+          mkdir -p ../dist binaries/sportsdash-backend
+          touch ../dist/index.html binaries/sportsdash-backend/sportsdash-backend
+      - run: cargo test --locked
