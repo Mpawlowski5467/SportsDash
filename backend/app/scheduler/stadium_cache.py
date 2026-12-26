@@ -36,9 +36,8 @@ from app.scheduler.common import (
     _COMPETITION_THROTTLED_DELAY_SECONDS,
     _GAME_VENUE_LOOKAHEAD_DAYS,
     _STADIUM_MISS_RETRY,
-    _TSDB_MAX_FRUITLESS_PAUSES,
+    _TSDB_MAX_PAUSES,
     _TSDB_RATE_LIMIT_PAUSE_SECONDS,
-    _TSDB_RECHECK_MAX_PAUSES,
     _competition_stadiums_lock,
     _league_from_row,
 )
@@ -297,6 +296,33 @@ async def _tsdb_answered(league: domain.League, team: espn_catalog.CatalogTeam) 
     return stadiums.lookup_settled(team.name, sport=sport, country=country)
 
 
+async def _waited_out(
+    league: domain.League, team: espn_catalog.CatalogTeam, stopping: Callable[[], bool]
+) -> bool | None:
+    """Wait for TheSportsDB to answer for a team it has just refused.
+
+    Its free key shuts for about two minutes at a time, so it is asked again
+    after each of up to ``_TSDB_MAX_PAUSES`` pauses.  ``True`` with the answer
+    in the lookup cache, ``False`` when it never came, ``None`` when told to
+    stop: a pause is the longest wait in the sweep, so it is where a save most
+    often lands.  Call it with no session open.
+    """
+    logger.info(
+        "refresh_competition_stadiums: TheSportsDB is rate limiting (no answer for %s) — "
+        "asking again every %.0fs, up to %d times",
+        team.name,
+        _TSDB_RATE_LIMIT_PAUSE_SECONDS,
+        _TSDB_MAX_PAUSES,
+    )
+    for _ in range(_TSDB_MAX_PAUSES):
+        await asyncio.sleep(_TSDB_RATE_LIMIT_PAUSE_SECONDS)
+        if stopping():
+            return None
+        if await _tsdb_answered(league, team):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class StadiumPin:
     """A saved ground, as the re-check of either job looks at it."""
@@ -487,18 +513,16 @@ async def _recheck_saved_grounds(
                     await _store_stadium(key, team, _saved_location(cached))
                     checked += 1
                     continue  # the geocoder keeps its own pace
-                pauses = 0
-                while not await _tsdb_answered(league, team):
-                    if pauses == _TSDB_RECHECK_MAX_PAUSES:
+                if not await _tsdb_answered(league, team):
+                    answered = await _waited_out(league, team, stopping)
+                    if answered is None:
+                        return
+                    if not answered:
                         logger.info(
                             "refresh_competition_stadiums: TheSportsDB gave no answer for %s — "
                             "leaving the saved grounds still to check to a later sweep",
                             team.name,
                         )
-                        return
-                    pauses += 1
-                    await asyncio.sleep(_TSDB_RATE_LIMIT_PAUSE_SECONDS)
-                    if stopping():
                         return
                 unanswered = geocode.unanswered()
                 location = await _recheck_saved_ground(league, team, cached, pin)
@@ -544,12 +568,11 @@ async def refresh_competition_stadiums(should_stop: Callable[[], bool] | None = 
     a team with NO row, and a miss is retried only once it is older than
     ``_STADIUM_MISS_RETRY``.  So a miss must not be written lightly.  A team
     TheSportsDB has no record of is a miss at once.  A team TheSportsDB
-    would not answer for (a 429, a timeout) is not: the sweep waits
-    ``_TSDB_RATE_LIMIT_PAUSE_SECONDS`` — holding no database session — and
-    resolves it once more, and whatever that second attempt gets is
-    recorded as before, a miss included.  A team is never waited on twice,
-    and once ``_TSDB_MAX_FRUITLESS_PAUSES`` pauses have changed nothing the
-    pass stops waiting altogether.
+    would not answer for (a 429, a timeout) is not: the sweep waits the
+    refusal out (:func:`_waited_out`), holding no database session, and then
+    resolves the team.  If the answer never comes, what the resolve gets is
+    recorded as before, a miss included, and the pass stops waiting
+    altogether.
 
     Rate-limited (a short pause between resolves, since each may hit
     TheSportsDB + Nominatim; a longer one for the rest of the pass once
@@ -601,7 +624,7 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
         # Both last for the whole pass, across leagues: what TheSportsDB limits
         # is this process's requests, whichever competition they are for.
         throttled = False  # it has refused a lookup: resolve at the slow pace
-        fruitless_pauses = 0  # pauses after which it still did not answer
+        waiting = True  # it has not kept a team waiting for nothing yet
 
         async with session_scope() as session:
             clubs_since = await repository.start_matching_rules(
@@ -678,57 +701,35 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                         and utcnow() - ensure_utc(cached.fetched_at) < _STADIUM_MISS_RETRY
                     ):
                         # Missed recently.  Not necessarily a real "no
-                        # stadium" — TheSportsDB refusing twice is recorded
+                        # stadium" — TheSportsDB never answering is recorded
                         # the same way — so it is retried rather than kept
                         # for good, but only after the cool-down.
                         continue
 
                     looked_up += 1
-                    paused = False
-                    if fruitless_pauses < _TSDB_MAX_FRUITLESS_PAUSES and not await _tsdb_answered(
-                        league, team
-                    ):
+                    if waiting and not await _tsdb_answered(league, team):
                         # No answer, which is most often the rate limit a
                         # long sweep talks itself into.  Resolving on would
                         # record a miss — or pin the team for good from a
                         # geocoded fixture venue, without capacity or photo —
                         # for a team nothing was learned about.  So slow down
-                        # for the rest of the pass, wait the limit out, and
-                        # let the resolve below ask once more.  Whatever THAT
-                        # attempt gets is recorded as it always was: a team is
-                        # never waited on twice, and the map still gets the
-                        # row that stops it kicking a sweep on every poll.
-                        throttled = paused = True
-                        logger.info(
-                            "refresh_competition_stadiums: TheSportsDB is rate limiting "
-                            "(no answer for %s) — pausing %.0fs before asking once more, "
-                            "and resolving every %.0fs for the rest of this pass",
-                            team.name,
-                            _TSDB_RATE_LIMIT_PAUSE_SECONDS,
-                            _COMPETITION_THROTTLED_DELAY_SECONDS,
-                        )
-                        # No session is open here: the read scope above has
-                        # closed and the write scope below has not begun.
-                        await asyncio.sleep(_TSDB_RATE_LIMIT_PAUSE_SECONDS)
-                        if stopping():
-                            # The pause is the longest wait in the sweep, so
-                            # it is where a save most often lands.  Nothing
-                            # has been written for this team: the next sweep
-                            # asks about it afresh.
+                        # for the rest of the pass and wait the limit out.
+                        # Nothing has been written for this team, so the next
+                        # sweep asks about it afresh when told to stop here.
+                        throttled = True
+                        answered = await _waited_out(league, team, stopping)
+                        if answered is None:
                             return
-                    location = await _resolve_competition_stadium(league, team)
-                    if paused and not stadiums.lookup_settled(
-                        team.name,
-                        sport=league.sport.value,
-                        country=espn_catalog.league_country_code(league),
-                    ):
-                        fruitless_pauses += 1
-                        if fruitless_pauses == _TSDB_MAX_FRUITLESS_PAUSES:
+                        if not answered:
+                            waiting = False
                             logger.info(
                                 "refresh_competition_stadiums: TheSportsDB still gave no "
-                                "answer after %d pauses — not waiting on it again this pass",
-                                fruitless_pauses,
+                                "answer for %s — not waiting on it again this pass",
+                                team.name,
                             )
+                    # Whatever this gets is recorded, a miss included: the row
+                    # is what stops the map kicking a sweep on every poll.
+                    location = await _resolve_competition_stadium(league, team)
                     await _store_stadium(key, team, location)
                     if location is not None and location.lat is not None:
                         resolved += 1
