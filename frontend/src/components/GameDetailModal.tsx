@@ -16,6 +16,7 @@ import type {
   TeamStat,
   Weather,
 } from "../types";
+import GoalClock from "./GoalClock";
 import LineupView from "./LineupView";
 import PlayByPlayTimeline from "./PlayByPlayTimeline";
 import Portal from "./Portal";
@@ -131,6 +132,7 @@ function hasSummaryContent(summary: GameSummary): boolean {
     summary.periods.length > 0 ||
     summary.performers.length > 0 ||
     summary.team_stats.length > 0 ||
+    summary.goals.length > 0 ||
     summary.home_total !== null ||
     summary.away_total !== null ||
     summary.win_probability.length > 1 ||
@@ -384,6 +386,8 @@ function SummaryBody({
           homeLabel={homeLabel}
         />
       )}
+
+      {game !== undefined && <GoalClock game={game} summary={summary} />}
 
       {summary.team_stats.length > 0 && (
         <TeamStats

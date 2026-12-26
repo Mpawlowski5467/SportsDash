@@ -152,6 +152,7 @@ the panels and sheets that open over it.
 
 - **Box score** — click any game: line scores, top performers, win
   probability and odds, key moments, and highlight clips where ESPN has them.
+  Soccer adds the goals on a match clock, with who scored and when.
 - **Team / nation profile** — click a team in a League standings table, or
   **Team page** on the Map, to open one page for it: next match, recent
   form, fixtures, results, roster, news, and home stadium (with a
