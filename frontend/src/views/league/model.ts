@@ -330,6 +330,28 @@ export function raceUnit(sport: Sport): "games" | "points" | null {
 }
 
 /**
+ * Whether anyone in a table has played: a record, or points for the source
+ * that sends no draws (an all-drawn opening round is then points alone).
+ * Points below zero are a deduction, not a result.
+ */
+function anyPlayed(rows: readonly StandingRow[]): boolean {
+  return rows.some(
+    (row) =>
+      row.wins + row.losses + (row.draws ?? 0) + (row.ot_losses ?? 0) > 0 ||
+      (row.points ?? 0) > 0,
+  );
+}
+
+/**
+ * Whether a table's first row leads it. A ranking has no race, one row has
+ * nobody to lead, and before the first game the order is only the source's
+ * (alphabetical, usually).
+ */
+export function hasLeader(rows: readonly StandingRow[], sport: Sport): boolean {
+  return !isRankingTable(sport) && rows.length > 1 && anyPlayed(rows);
+}
+
+/**
  * How far `row` is behind `leader`, in the sport's unit; null when the
  * payload cannot say.
  *

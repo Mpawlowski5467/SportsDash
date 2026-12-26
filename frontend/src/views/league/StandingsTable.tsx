@@ -11,6 +11,7 @@ import {
 import { useOpenNation, useOpenTeam } from "../../components/TeamDetailPanel";
 import type { Sport, StandingRow } from "../../types";
 import {
+  hasLeader,
   isRankingTable,
   leadNote,
   leagueColumns,
@@ -45,7 +46,7 @@ const TRIM_REM = 0.3125;
  * One table of the standings: a division, a group, or the whole league.
  * Columns follow the sport; the one the table is ranked by is set in bold.
  * A followed team's row is the ink block with the spot marker, and first
- * place wears the Leader tag.
+ * place wears the Leader tag once a game has been played.
  *
  * A row's team is a button that opens the team's page (the nation's, for a
  * team that is not followed), as the standings rows always have been.
@@ -71,6 +72,7 @@ export default function StandingsTable({
   const openNation = useOpenNation();
   const columns = leagueColumns(sport);
   const ranking = isRankingTable(sport);
+  const led = hasLeader(table.rows, sport);
   const isFollowed = (row: StandingRow) => followedId(row) !== null;
   const note = leadNote(table.rows, sport, isFollowed);
 
@@ -152,7 +154,7 @@ export default function StandingsTable({
             {table.rows.map((row, index) => {
               const teamId = followedId(row);
               const followed = teamId !== null;
-              const leader = index === 0 && !ranking && table.rows.length > 1;
+              const leader = led && index === 0;
               // No hairline between a followed row and a plain neighbour:
               // the ink block is its own edge. Two followed rows in a row
               // keep one between them, drawn in the block's own rule tone.

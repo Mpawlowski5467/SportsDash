@@ -10,6 +10,7 @@ import type { League, StandingRow } from "../types";
 import LeadersBlock from "./league/LeadersBlock";
 import {
   expectsOneTable,
+  hasLeader,
   hasTeamTable,
   isRankingTable,
   layoutStandings,
@@ -211,7 +212,7 @@ export default function StandingsView({
       (row) => followedId(row) !== null,
     );
     const anyFollowed = standings.rows.some((row) => followedId(row) !== null);
-    const tagged = !ranking && layout.tables.some((table) => table.rows.length > 1);
+    const tagged = layout.tables.some((table) => hasLeader(table.rows, league.sport));
 
     controls = (
       <>
