@@ -14,8 +14,8 @@ Two endpoints are used, both on the public ``"123"`` test key:
 * ``searchteams.php?t={name}`` — the stadium NAME (``strStadium``), a
   free-text ``strLocation``, ``intStadiumCapacity`` and an ``idVenue``;
 * ``lookupvenue.php?id={idVenue}`` — the stadium PHOTO (``strThumb``),
-  the year opened (``intFormedYear``) and a ``strMap`` DMS coordinate
-  string the geocoder would otherwise have to resolve.
+  the year opened (``intFormedYear``) and a ``strMap`` coordinate string
+  the geocoder would otherwise have to resolve.
 
 Like every external-HTTP helper in the app this is defensive end to end:
 the free tier returns several name matches (a club, its U21/women's/youth
@@ -316,7 +316,7 @@ async def _build_location(team: dict) -> TeamLocation | None:
         image_url = image_url or _clean(venue.get("strThumb")) or _clean(venue.get("strFanart1"))
         opened = _coerce_int(venue.get("intFormedYear"))
         location = location or _clean(venue.get("strLocation"))
-        coords = _parse_dms_map(_clean(venue.get("strMap")))
+        coords = _parse_map(_clean(venue.get("strMap")))
         if coords is not None:
             lat, lon = coords
         # A venue's name can be richer/more correct than the team's field.
@@ -461,16 +461,26 @@ _DMS_RE = re.compile(
 )
 
 
-def _parse_dms_map(text: str | None) -> tuple[float, float] | None:
-    """Parse a ``strMap`` DMS string into ``(lat, lon)`` decimal degrees.
+# The other way records write it: ``52.055, 1.144722``.
+_DECIMAL_RE = re.compile(r"\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*")
+
+
+def _parse_map(text: str | None) -> tuple[float, float] | None:
+    """Parse a ``strMap`` string into ``(lat, lon)`` decimal degrees.
 
     Returns ``None`` when the string is absent or does not contain a
-    latitude *and* a longitude in a recognizable degrees/minutes/seconds
-    form (some records carry an embeddable map URL instead, which the
+    latitude *and* a longitude as degrees/minutes/seconds or as two decimal
+    numbers (some records carry an embeddable map URL instead, which the
     geocoder handles via the venue name).
     """
     if not text:
         return None
+    decimal = _DECIMAL_RE.fullmatch(text)
+    if decimal is not None:
+        north, east = float(decimal[1]), float(decimal[2])
+        if abs(north) > 90 or abs(east) > 180:
+            return None
+        return round(north, 5), round(east, 5)
     matches = _DMS_RE.findall(text)
     lat: float | None = None
     lon: float | None = None

@@ -1172,6 +1172,45 @@ async def test_sweep_checks_a_record_against_the_teams_own_fixtures(
     assert (row["lat"], row["lon"]) == placed
 
 
+@pytest.mark.parametrize(
+    ("own_venue", "asked", "located"),
+    [
+        # The live fault: "Falkirk Community Stadium" is not on the map, and
+        # "Falkirk Stadium" alone found a demolished ground.
+        ("Harbour Park", ["Harbour Park, Sound County"], True),
+        # The record's town is not added to a name that already has one.
+        ("Harbour Park, Port Ember", ["Harbour Park, Port Ember"], True),
+        # Another name is another place: looked for once, to check the
+        # record, and not taken for the record's ground.
+        ("Quayside", ["Quayside"], False),
+        # The very name that has just been looked for.
+        ("Harbour Community Park", [], False),
+    ],
+)
+async def test_sweep_locates_a_ground_by_the_clubs_own_name_for_it(
+    db: async_sessionmaker[AsyncSession],
+    tsdb: Tsdb,
+    own_venue: str,
+    asked: list[str],
+    located: bool,
+) -> None:
+    """A record's name the map does not know is not the end of the search."""
+    record_venue = "Harbour Community Park, Sound County"
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Harbour Community Park")}
+    tsdb.places = {record_venue: None, "Quayside": None}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, own_venue)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert row["lat"] == (GEOCODED[0] if located else None)
+    assert [name for name in tsdb.geocoded if name != record_venue] == asked
+    if located:  # one ground, so the record's name and facts stand
+        assert (row["venue"], row["capacity"]) == (record_venue, 6500)
+
+
 async def test_sweep_does_not_judge_a_nation_by_its_tournament_fixtures(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:

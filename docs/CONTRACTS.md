@@ -1942,7 +1942,9 @@ Implement `get_team_location(league, team) -> TeamLocation | None`:
 Nominatim (`https://nominatim.openstreetmap.org/search?q=&format=json&limit=1`),
 REQUIRED descriptive User-Agent ("SportsDash/1.0 (self-hosted)"), ≤1 req/s
 (serialize calls), httpx timeout, never-raise. Results cached in the team
-row (don't re-geocode a team that already has venue_lat/lon).
+row (don't re-geocode a team that already has venue_lat/lon). Since
+2026-12-26 it asks for ten results and accepts only a sports ground; see
+*Map grounds*.
 
 ### Resolve + store (scheduler owner)
 A `refresh_locations()` job (and folded into daily_refresh, after
@@ -6427,6 +6429,37 @@ Beira-Rio" by 1,307 km), which is what rule 4 is for.
 
 **A national team is never checked** (`fixtures_name_home(league)`): its
 "home" game at a tournament is at a host's stadium.
+
+### Only a sports ground is an answer (`services/geocode.py`)
+
+The geocoder took Nominatim's first result whatever it was. "Falkirk
+Stadium" put the club on the site of a demolished ground 1.6 km from its
+own, and a result like that is saved for good.
+
+- `geocode` asks for ten results. **The best one counts when it is a sports
+  ground** by its `class` and `type` (`_GROUND_KINDS`). Arenas filed under
+  what else they host are in the list: Fenway Park is a `music_venue`, The
+  O2 a `theatre`.
+- **Below the best one, a ground must also have every word of the name asked
+  for.** The kind alone proves nothing there: "Falkirk Stadium" also lists
+  the stadium of the next town, for the "Falkirk" in its address. The best
+  result needs no such check, since the map finds a ground by its former or
+  sponsor's name and shows another.
+- A building the map states no kind for (`building`/`yes`, as UFC Apex is)
+  counts only as the best result **and** under the name asked for.
+- Nothing suitable is `None`, and `geocode_venue` goes on to its next
+  variant. A club with no pin is looked up again after the miss cool-down; a
+  wrong pin never is.
+- **A record's own position comes first** and nothing is searched for.
+  `stadiums._parse_map` reads `strMap` as degrees, minutes and seconds
+  ("51°28′54″N 0°11′28″W") and, since 2026-12-26, as two decimals ("56.005278,
+  -3.752778"), which it used to drop.
+- **A record's name the map does not know is not the end**
+  (`stadium_cache.geocode_club_ground`, both jobs): the club's own name for
+  the same ground (`same_ground`) is tried next, with the record's town, as
+  in "Falkirk Stadium, Falkirk" for "Falkirk Community Stadium, Falkirk".
+  The pin keeps the record's name and facts. A name that is not the
+  `same_ground` is another place and is not tried here.
 
 ### Pins already saved
 

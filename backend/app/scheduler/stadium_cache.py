@@ -104,6 +104,33 @@ async def geocode_club_venue(venue: str, country: str | None) -> tuple[float, fl
     return await geocode.geocode_venue(venue, countries=countries.iso_codes if countries else ())
 
 
+async def geocode_club_ground(
+    venue: str, country: str | None, own_venues: list[str]
+) -> tuple[float, float] | None:
+    """Geocode ``venue``, then the club's own name for the same ground.
+
+    The map does not know every name a record gives: "Falkirk Community
+    Stadium, Falkirk" finds nothing, and the fixtures' "Falkirk Stadium" alone
+    finds nothing either, but with the record's town it does.  A name in
+    ``own_venues`` that is not the ``same_ground`` is not tried: it is another
+    place, not another name.
+    """
+    coords = await geocode_club_venue(venue, country)
+    if coords is not None:
+        return coords
+    town = venue.partition(",")[2].strip()
+    for own_venue in own_venues:
+        if not venue_coords.same_ground(own_venue, venue) or (
+            venue_coords.ground_name(own_venue) == venue_coords.ground_name(venue)
+        ):
+            continue
+        name = f"{own_venue}, {town}" if town and "," not in own_venue else own_venue
+        coords = await geocode_club_venue(name, country)
+        if coords is not None:
+            return coords
+    return None
+
+
 # Two names located this close are one ground: a sponsor's name and the old one
 # land within 0.2 km of each other, a club's second team 0.7 km away.
 _SAME_GROUND_KM = 0.5
@@ -168,7 +195,8 @@ async def _resolve_competition_stadium(
     TheSportsDB enrichment by team name (``stadiums.lookup_stadium`` —
     venue + capacity + photo and often coordinates), then the side's own
     stored home fixtures when that yields no venue, then a geocode of
-    whichever venue name came back.  Returns ``None`` when nothing usable
+    whichever venue name came back, or of the fixtures' name for that same
+    ground (:func:`geocode_club_ground`).  Returns ``None`` when nothing usable
     resolves; the caller caches that as a miss, retried only after a
     cool-down, so it isn't re-attempted hot.  Never raises — every step is
     guarded.
@@ -232,7 +260,7 @@ async def _resolve_competition_stadium(
         return None
 
     try:
-        coords = await geocode_club_venue(venue, country)
+        coords = await geocode_club_ground(venue, country, own_venues)
     except Exception:
         logger.exception("refresh_competition_stadiums: geocode failed for %r — skipping", venue)
         return None

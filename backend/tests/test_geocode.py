@@ -9,6 +9,7 @@ The underlying ``geocode`` is stubbed so these tests make no network calls.
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from app.services import geocode
 
@@ -100,3 +101,104 @@ async def test_geocode_venue_can_be_limited_to_countries(monkeypatch) -> None:
     sent.clear()
     await geocode.geocode_venue("Red Bull Arena")
     assert len(sent) == 1 and "countrycodes" not in sent[0]
+
+
+# ---------------------------------------------------------------------------
+# geocode: only a sports ground is an answer
+# ---------------------------------------------------------------------------
+
+
+def _place(kind: str, name: str, lat: float) -> dict[str, str]:
+    category, _, type_ = kind.partition("/")
+    return {"class": category, "type": type_, "name": name, "lat": str(lat), "lon": "-3.5"}
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, *places: dict[str, str]) -> list[dict[str, str]]:
+    """Nominatim lists ``places``, best first.  Returns the requests sent."""
+    sent: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(dict(request.url.params))
+        return httpx.Response(200, json=list(places))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(geocode.http_client, "get_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(geocode, "_MIN_INTERVAL", 0.0)
+    return sent
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["leisure/stadium", "leisure/pitch", "building/stadium", "amenity/music_venue"],
+)
+async def test_geocode_takes_a_ground(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """Whatever it is called there: a sponsor's name is on the map as an
+    alternative one.  Fenway Park is filed as a music venue."""
+    _answers(monkeypatch, _place(kind, "Sponsor Arena", 56.0))
+    assert await geocode.geocode("Harbour Park") == (56.0, -3.5)
+
+
+@pytest.mark.parametrize(
+    "kind", ["landuse/brownfield", "highway/service", "place/town", "building/residential"]
+)
+async def test_geocode_takes_nothing_else(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """The live fault: the site of a demolished ground, 1.6 km from the real one."""
+    _answers(monkeypatch, _place(kind, "Harbour Stadium", 56.0))
+    assert await geocode.geocode("Harbour Stadium") is None
+
+
+async def test_geocode_looks_below_the_best_result_for_the_same_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _answers(
+        monkeypatch,
+        _place("highway/residential", "Harbour Stadium", 56.0),
+        _place("leisure/stadium", "The Harbour Stadium", 57.0),
+    )
+    assert await geocode.geocode("Harbour Stadium, Port Ember") == (57.0, -3.5)
+    assert int(sent[0]["limit"]) > 1
+
+
+async def test_geocode_does_not_take_another_ground_further_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live fault: "Falkirk Stadium" also lists the next town's stadium, 4.5 km off, for
+    the "Falkirk" in its address."""
+    _answers(
+        monkeypatch,
+        _place("landuse/brownfield", "Former Dock Ground", 56.0),
+        _place("leisure/stadium", "Quayside Stadium", 57.0),
+        _place("leisure/pitch", "", 58.0),
+        _place("leisure/stadium", "Harbour", 59.0),
+    )
+    assert await geocode.geocode("Harbour Stadium") is None
+
+
+async def test_geocode_takes_a_plain_building_only_as_the_very_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The map gives UFC Apex no kind.  Further down, or under another name,
+    a plain building is an office block as likely as not."""
+    building = _place("building/yes", "Harbour Center", 56.0)
+    _answers(monkeypatch, building)
+    assert await geocode.geocode("Harbour Center") == (56.0, -3.5)
+    assert await geocode.geocode("Quayside Center") is None
+
+    _answers(monkeypatch, _place("highway/service", "Harbour Center", 57.0), building)
+    assert await geocode.geocode("Harbour Center") is None
+
+
+async def test_geocode_does_not_read_a_name_in_another_alphabet_as_any_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ground = _place("leisure/stadium", "Quayside Stadium", 57.0)
+    _answers(monkeypatch, _place("highway/service", "", 56.0), ground)
+    assert await geocode.geocode("Στάδιο") is None
+
+    _answers(monkeypatch, ground)
+    assert await geocode.geocode("Στάδιο") == (57.0, -3.5)
+
+
+async def test_geocode_ignores_a_malformed_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    _answers(monkeypatch, {"class": "leisure", "type": "stadium", "name": "Harbour Stadium"})
+    assert await geocode.geocode("Harbour Stadium") is None

@@ -742,25 +742,42 @@ def _clear_stadium_cache() -> None:
     stadiums._cache.clear()
 
 
-def test_parse_dms_map_decodes_degrees_minutes_seconds() -> None:
+def test_parse_map_decodes_degrees_minutes_seconds() -> None:
     # 51 deg 28' 54" N, 0 deg 11' 28" W (a fictional venue's map reference).
-    assert stadiums._parse_dms_map("51\u00b028\u203254\u2033N 0\u00b011\u203228\u2033W") == (
+    assert stadiums._parse_map("51\u00b028\u203254\u2033N 0\u00b011\u203228\u2033W") == (
         51.48167,
         -0.19111,
     )
 
 
-def test_parse_dms_map_handles_southern_and_eastern_hemispheres() -> None:
-    coords = stadiums._parse_dms_map("33\u00b051\u203230\u2033S 151\u00b012\u203240\u2033E")
+def test_parse_map_handles_southern_and_eastern_hemispheres() -> None:
+    coords = stadiums._parse_map("33\u00b051\u203230\u2033S 151\u00b012\u203240\u2033E")
     assert coords is not None
     lat, lon = coords
     assert lat < 0 and lon > 0  # southern + eastern
 
 
-def test_parse_dms_map_none_when_no_coordinates() -> None:
-    assert stadiums._parse_dms_map(None) is None
-    assert stadiums._parse_dms_map("") is None
-    assert stadiums._parse_dms_map("https://maps.example.com/?q=stadium") is None
+@pytest.mark.parametrize(
+    ("text", "coords"),
+    [
+        ("56.005278, -3.752778", (56.00528, -3.75278)),
+        ("-25.448333,-49.276944", (-25.44833, -49.27694)),
+        ("91.0, 3.0", None),  # not a latitude
+        ("56.005278", None),
+        ("56.005278, -3.752778, 14z", None),
+        ("56, 3", None),  # two bare numbers are not surely a position
+    ],
+)
+def test_parse_map_reads_decimal_degrees(text: str, coords: tuple[float, float] | None) -> None:
+    """The live fault: Falkirk's exact position was dropped for its spelling,
+    and the ground searched for by name instead, 1.6 km away."""
+    assert stadiums._parse_map(text) == coords
+
+
+def test_parse_map_none_when_no_coordinates() -> None:
+    assert stadiums._parse_map(None) is None
+    assert stadiums._parse_map("") is None
+    assert stadiums._parse_map("https://maps.example.com/?q=stadium") is None
 
 
 def test_coerce_int_strips_commas_and_rejects_zero() -> None:

@@ -42,7 +42,7 @@ from app.scheduler.common import (
     _team_from_row,
 )
 from app.scheduler.stadium_cache import (
-    geocode_club_venue,
+    geocode_club_ground,
     lookup_club_ground,
     refresh_competition_stadiums,
     refresh_game_venue_coords,
@@ -753,7 +753,9 @@ async def _resolve_team_location(
        coordinates.  Provider facts win; enrichment fills the gaps.  A
        record that turns out to be another team's is not used.
     3. Geocode a venue name (the provider's, the enrichment's, or the
-       team's most-common stored-game venue) when no coordinates resolved.
+       team's most-common stored-game venue) when no coordinates resolved,
+       then the team's own name for that same ground
+       (:func:`geocode_club_ground`).
     4. Stored-game venue: when the provider and enrichment had no venue
        name at all, borrow the team's most-common home-game venue from
        stored fixtures and geocode that.  This is the step that saves a
@@ -804,7 +806,7 @@ async def _resolve_team_location(
         logger.info("refresh_locations: no venue known for %s — skipping for now", team.id)
         return None
 
-    coords = await geocode_club_venue(venue, country)
+    coords = await geocode_club_ground(venue, country, own_venues)
     if coords is None:
         logger.info(
             "refresh_locations: could not geocode venue %r for %s — skipping",
