@@ -66,6 +66,15 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **National teams at home, and fewer missing clubs** (2026-12-26, 1.6.3) —
+  months after the World Cup all 48 nations still stood at the ground of
+  their last match, and seven had a host's stadium saved as their home
+  (Portugal in Houston). They go home two days after a tournament's last
+  game, their saved grounds are checked once, and a nation's home is never
+  taken from a tournament fixture again. Clubs TheSportsDB refused to answer
+  for are waited on for as long as it shuts, two minutes at a time, instead
+  of being recorded as having no stadium. Known gaps: Jordan and the United
+  States have no home pin, and clubs no source knows stay off the Map.
 - **The Map puts games and clubs at the right ground** (2026-12-26, 1.6.2) —
   half of the next three days' games were missing from the Map in the Mac
   app: a fixture says "Villa Park", the stored ground "Villa Park, Aston,
@@ -77,8 +86,8 @@ for a live sighting.
   in Virginia, SC Rheindorf Altach at a betting shop 364 km away): results
   from another country are rejected, only a sports ground counts, and the
   positions TheSportsDB writes as decimals are read. Pins already saved are
-  checked once in the background after the update. Known gaps: national
-  teams' saved pins, and clubs that have left every current league.
+  checked once in the background after the update. Known gap: clubs that
+  have left every current league.
 - **Quitting the Mac app stops its backend** (2026-12-26, 1.6.1) — ⌘Q, the
   menu and the Dock left the backend running on port 8765, and the next
   launch talked to it: after an update, the new window ran on the old
