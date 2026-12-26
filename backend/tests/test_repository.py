@@ -720,6 +720,34 @@ async def test_upcoming_games_for_leagues(seeded: AsyncSession) -> None:
     )
 
 
+async def test_upcoming_games_keep_a_game_from_kickoff_until_it_is_live(
+    seeded: AsyncSession,
+) -> None:
+    """The feed calls a game live a minute or more after its start, later still
+    after a delay.  Colts-Bengals left the map for that long: no longer
+    upcoming, not yet in progress.  It stays while the live poll still asks
+    about it, and a fixture its feed has forgotten does not."""
+    session = seeded
+    now = utcnow()
+    await repository.upsert_games(
+        session,
+        [
+            make_game("mock:kicking-off", start_time=now - timedelta(seconds=12)),
+            make_game("mock:rain-delay", start_time=now - timedelta(hours=7, minutes=59)),
+            make_game("mock:forgotten", start_time=now - timedelta(hours=8, minutes=1)),
+        ],
+    )
+    await session.flush()
+
+    rows = await repository.upcoming_games_for_leagues(
+        session, [LEAGUE_ID], now, now + timedelta(days=3)
+    )
+    polled = await repository.games_needing_live_poll(session, now, timedelta(0))
+
+    assert [r.id for r in rows] == ["mock:rain-delay", "mock:kicking-off"]
+    assert [r.id for r in polled] == [r.id for r in rows]
+
+
 async def test_map_relevant_league_ids(seeded: AsyncSession) -> None:
     """A league qualifies via a followed team OR follow_all; deduped + sorted."""
     session = seeded  # LEAGUE_ID has two followed teams
