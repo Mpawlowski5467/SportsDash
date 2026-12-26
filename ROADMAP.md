@@ -66,6 +66,19 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **The Map puts games and clubs at the right ground** (2026-12-26, 1.6.2) —
+  half of the next three days' games were missing from the Map in the Mac
+  app: a fixture says "Villa Park", the stored ground "Villa Park, Aston,
+  Birmingham", and without Redis nothing else joined them. A ground now
+  answers to its short name, and a club's own ground to whatever its home
+  fixtures call it, which places all 66 games of a measured three days
+  where 33 showed before. Clubs stood at a namesake's ground (C.D. Nacional
+  in Lithuania) or wherever a search for the ground's name ended (Austin FC
+  in Virginia, SC Rheindorf Altach at a betting shop 364 km away): results
+  from another country are rejected, only a sports ground counts, and the
+  positions TheSportsDB writes as decimals are read. Pins already saved are
+  checked once in the background after the update. Known gaps: national
+  teams' saved pins, and clubs that have left every current league.
 - **Quitting the Mac app stops its backend** (2026-12-26, 1.6.1) — ⌘Q, the
   menu and the Dock left the backend running on port 8765, and the next
   launch talked to it: after an update, the new window ran on the old
