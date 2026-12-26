@@ -51,6 +51,16 @@ logger = logging.getLogger(__name__)
 # the process-wide pacing gate all live in services.tsdb_client.
 _SPORT_LABEL = tsdb_client.SPORT_LABEL
 
+# National teams the search does not find under ESPN's name -> the name that
+# does find them, asked 2026-12-26.  (Jordan finds a Formula 1 team and the
+# United States a team without a stadium, under any name tried.)
+_SEARCH_NAMES = {
+    "bosnia-herzegovina": "Bosnia",
+    "congo dr": "DR Congo",
+    "czechia": "Czech Republic",
+    "türkiye": "Turkey",
+}
+
 # Bump whenever the rule for accepting a search result changes.  The refresh
 # jobs compare it with the version the saved grounds were matched under and
 # ask again about the ones that look wrong (see :func:`saved_ground_stands`).
@@ -58,6 +68,10 @@ MATCH_VERSION = 2
 # ``app_meta`` key: the version in force for the stadium cache and when it
 # first ran here (``repository.matching_rules_since``).
 MATCH_META_KEY = "stadium_match_version"
+# The same pair for national teams, whose saved grounds were first checked
+# later.  Kept apart so that checking them does not ask about every club again.
+NATION_MATCH_VERSION = 1
+NATION_MATCH_META_KEY = "nation_match_version"
 
 # In-process cache: a resolved (or definitively-missed) lookup is reused for
 # the life of the process.  A definitive miss (the search succeeded, nothing
@@ -224,6 +238,7 @@ async def _search_team(
       miss (the search succeeded but no candidate had a usable record) —
       which the caller is free to cache.
     """
+    name = _SEARCH_NAMES.get(name.casefold(), name)
     payload = await _get_json("searchteams.php", {"t": name})
     if payload is None or payload is _NO_ANSWER:
         # The call failed — distinct from "no such team".  Signal transient.

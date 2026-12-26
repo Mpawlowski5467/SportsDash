@@ -670,6 +670,26 @@ def test_every_catalog_country_says_where_its_clubs_come_from() -> None:
     assert club_countries.club_countries("uefa") is None
 
 
+async def test_lookup_asks_for_a_nation_under_the_name_tsdb_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ESPN says Türkiye, and the search has nothing under that."""
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["t"])
+        team = {"strTeam": "Turkey", "strSport": "Soccer", "strStadium": "Ember Park"}
+        return httpx.Response(200, json={"teams": [team] if asked[-1] == "Turkey" else None})
+
+    install_tsdb_handler(monkeypatch, handler)
+
+    hit = await stadiums.lookup_stadium("Türkiye", sport="soccer")
+    assert hit is not None and hit.venue == "Ember Park"
+    assert stadiums.lookup_settled("Türkiye", sport="soccer")
+    assert await stadiums.lookup_stadium("Cinder Foxes", sport="soccer") is None
+    assert asked == ["Turkey", "Cinder Foxes"]
+
+
 async def test_matched_by_name_tells_a_club_from_its_namesakes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

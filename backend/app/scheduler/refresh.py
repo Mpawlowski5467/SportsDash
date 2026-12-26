@@ -767,7 +767,8 @@ async def _resolve_team_location(
        yields no venue name at all rather than the county it does know
        (see :func:`app.services.stadiums._compose_venue`), so the club
        lands on the ground its own fixtures name instead of on a regional
-       centroid.
+       centroid.  Not for a nation: its "home" game at a tournament is at a
+       host's stadium.
 
     Returns ``None`` when nothing usable could be found, so the caller
     skips the team (and retries it on a later run) rather than pinning it
@@ -783,7 +784,7 @@ async def _resolve_team_location(
     # Where the club is known to play: the check on the record found below,
     # and the fallback without one.
     own_venues = [location.venue] if location is not None and location.venue else []
-    if not own_venues:
+    if not own_venues and fixtures_name_home(league):
         async with session_scope() as session:
             own_venues = await repository.most_common_home_venues(session, team.id)
 
@@ -875,9 +876,12 @@ async def _clear_area_only_team_locations() -> None:
 # ``app_meta`` key: the ``stadiums.MATCH_VERSION`` every followed team's saved
 # ground has been checked under.
 _TEAM_GROUND_MATCH_META_KEY = "team_ground_match_version"
+_NATION_GROUND_MATCH_META_KEY = "nation_ground_match_version"
 
 
-async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
+async def _recheck_team_grounds(
+    leagues: dict[str, domain.League], *, nations: bool = False
+) -> None:
     """Ask again about followed teams that older matching rules may have put wrong.
 
     The followed-team twin of the stadium sweep's re-check: a team whose own
@@ -886,22 +890,24 @@ async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
     once more, and moved, kept or taken off the map by the answer.  Runs once
     per ``stadiums.MATCH_VERSION``, and again on a later pass while a team has
     no home fixture to compare with or got no answer.
+
+    ``nations`` does the same for followed national teams, under their own
+    version.  Their fixtures say nothing about where they are at home, so a
+    pin taken from one is the other kind of doubt.
     """
-    version = str(stadiums.MATCH_VERSION)
+    meta_key = _NATION_GROUND_MATCH_META_KEY if nations else _TEAM_GROUND_MATCH_META_KEY
+    version = str(stadiums.NATION_MATCH_VERSION if nations else stadiums.MATCH_VERSION)
     async with session_scope() as session:
-        if await repository.get_meta(session, _TEAM_GROUND_MATCH_META_KEY) == version:
+        if await repository.get_meta(session, meta_key) == version:
             return
         complete = True
         doubtful: list[tuple[domain.League, domain.Team, StadiumPin, bool]] = []
         for row in await repository.list_teams(session):
             league = leagues.get(row.league_id)
-            if league is None or not fixtures_name_home(league):
+            if league is None or fixtures_name_home(league) is nations:
                 continue
             if row.venue_lat is None or row.venue_lon is None:
                 continue
-            own_venues = await repository.most_common_home_venues(session, row.id)
-            if not own_venues:
-                complete = False
             pin = StadiumPin(
                 venue=row.home_venue,
                 lat=row.venue_lat,
@@ -909,7 +915,13 @@ async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
                 capacity=row.venue_capacity,
                 location=row.venue_location,
             )
-            contradicted = venue_coords.contradicted(pin.venue, own_venues)
+            if nations:
+                contradicted = pin.from_a_fixture
+            else:
+                own_venues = await repository.most_common_home_venues(session, row.id)
+                if not own_venues:
+                    complete = False
+                contradicted = venue_coords.contradicted(pin.venue, own_venues)
             if contradicted or pin.found_by_name:
                 doubtful.append((league, _team_from_row(row), pin, contradicted))
 
@@ -924,7 +936,7 @@ async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
         location = await _resolve_team_location(provider, league, team)
         known = {"sport": league.sport.value, "country": country}
         hit = await stadiums.lookup_stadium(team.name, **known)
-        stands = await pin_stands(pin, location, hit, country)
+        stands = await pin_stands(pin, location, hit, league)
         settled = stadiums.lookup_settled(team.name, **known)
         if not settled or geocode.unanswered() != unanswered:
             complete = False
@@ -941,7 +953,7 @@ async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
 
     if complete:
         async with session_scope() as session:
-            await repository.set_meta(session, _TEAM_GROUND_MATCH_META_KEY, version)
+            await repository.set_meta(session, meta_key, version)
 
 
 async def _store_team_location(team_id: str, location: domain.TeamLocation | None) -> None:
@@ -980,6 +992,7 @@ async def refresh_locations() -> None:
         leagues, _ = await _load_leagues_and_teams()
         try:
             await _recheck_team_grounds(leagues)
+            await _recheck_team_grounds(leagues, nations=True)
         except Exception:
             logger.exception("refresh_locations: ground re-check failed — continuing")
         async with session_scope() as session:

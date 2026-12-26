@@ -1229,6 +1229,23 @@ async def test_sweep_does_not_judge_a_nation_by_its_tournament_fixtures(
     assert tsdb.geocoded == ["National Stadium, Sound County"]
 
 
+async def test_sweep_never_pins_a_nation_at_a_tournament_hosts_ground(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live fault: Portugal unknown for a moment, and saved in Houston."""
+    nation = CatalogTeam(provider_key="478", name="Emberland", abbreviation="EMB")
+    tsdb.fields = {"worldcup": [nation]}
+    tsdb.unknown = {nation.name}
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "worldcup", nation.name, "NRG Stadium")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:478"]
+    assert (row["venue"], row["lat"], row["resolved"]) == (None, None, True)
+    assert tsdb.geocoded == []
+
+
 # ---------------------------------------------------------------------------
 # Pins saved under older matching rules
 # ---------------------------------------------------------------------------
@@ -1405,6 +1422,127 @@ async def test_recheck_moves_a_pin_saved_at_the_middle_of_its_town(
 
     row = (await _stadiums(db))["espn:soccer:9726"]
     assert (row["venue"], row["lat"], row["lon"]) == ("Ember Arena, Sound County", *OWN_GROUND)
+
+
+NATION = CatalogTeam(provider_key="478", name="Emberland", abbreviation="EMB")
+
+
+async def test_recheck_moves_a_nation_from_a_hosts_ground_to_its_own(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Saved from a tournament fixture, which is a bare venue and nothing else.
+
+    The search still ends there, and the fixtures still name it: neither may
+    keep it.
+    """
+    tsdb.fields = {"worldcup": [NATION]}
+    tsdb.records = {NATION.name: _record(NATION.name, "Ember Stadium", strCountry="Emberland")}
+    tsdb.places = {"NRG Stadium": OTHER_TOWN, "Ember Stadium, Sound County": OWN_GROUND}
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "worldcup", NATION.name, "NRG Stadium")
+    await _seed_stadium(db, _saved_pin(NATION, "NRG Stadium", location=None))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:478"]
+    assert (row["venue"], row["lat"], row["lon"]) == ("Ember Stadium, Sound County", *OWN_GROUND)
+    assert row["capacity"] == 6500
+
+    # Asked about once, not on every sweep.
+    stadiums._cache.clear()
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    assert tsdb.searches == [NATION.name]
+
+
+async def test_recheck_takes_a_nation_off_a_hosts_ground_when_nothing_is_known(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    tsdb.fields = {"worldcup": [NATION]}
+    tsdb.unknown = {NATION.name}
+    tsdb.places = {"NRG Stadium": OTHER_TOWN}
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "worldcup", NATION.name, "NRG Stadium")
+    await _seed_stadium(db, _saved_pin(NATION, "NRG Stadium", location=None))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:478"]
+    assert (row["venue"], row["lat"], row["resolved"]) == (None, None, True)
+
+
+async def test_recheck_leaves_a_nation_alone_when_tsdb_gives_no_answer(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    tsdb.fields = {"worldcup": [NATION]}
+    tsdb.refusals = {NATION.name: 6}
+    await _follow_whole(db, "worldcup")
+    await _seed_stadium(db, _saved_pin(NATION, "NRG Stadium", location=None))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert await _stadiums(db) == before
+
+
+async def test_recheck_reaches_a_nation_after_the_clubs_were_checked(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Its own version: checking the nations asks about no club again."""
+    tsdb.fields = {"mls": [SOUNDERS], "worldcup": [NATION]}
+    tsdb.records = {NATION.name: _record(NATION.name, "Ember Stadium", strCountry="Emberland")}
+    tsdb.places = {"Ember Stadium, Sound County": OWN_GROUND}
+    async with db() as session:
+        await repository.start_matching_rules(
+            session, stadiums.MATCH_META_KEY, stadiums.MATCH_VERSION
+        )
+        await session.commit()
+    checked = _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania")
+    checked.fetched_at = utcnow()
+    await _follow_whole(db, "mls")
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, checked)
+    await _seed_stadium(db, _saved_pin(NATION, "NRG Stadium", location=None))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert tsdb.searches == [NATION.name]
+    rows = await _stadiums(db)
+    assert rows["espn:soccer:9726"]["venue"] == "Rajono, Jonava, Lithuania"
+    assert rows["espn:soccer:478"]["venue"] == "Ember Stadium, Sound County"
+
+
+async def test_recheck_moves_a_nation_the_old_search_put_in_a_town(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """A record's ground, found by name, and no longer found where it was."""
+    tsdb.fields = {"worldcup": [NATION]}
+    tsdb.records = {NATION.name: _record(NATION.name, "Ember Stadium", strCountry="Emberland")}
+    tsdb.places = {"Ember Stadium, Sound County": OWN_GROUND}
+    pin = _saved_pin(NATION, "Ember Stadium, Sound County", location="Sound County")
+    pin.lat, pin.lon = 47.2381234, -122.4970123  # more decimals than a record has
+    await _follow_whole(db, "worldcup")
+    await _seed_stadium(db, pin)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:478"]
+    assert (row["lat"], row["lon"]) == OWN_GROUND
+
+
+async def test_recheck_asks_nothing_about_a_nation_at_its_records_ground(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    tsdb.fields = {"worldcup": [NATION]}
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "worldcup", NATION.name, "NRG Stadium")
+    await _seed_stadium(db, _saved_pin(NATION, "Ember Stadium, Sound County"))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert (tsdb.searches, tsdb.geocoded) == ([], [])
+    assert await _stadiums(db) == before
 
 
 async def test_recheck_asks_only_about_pins_the_fixtures_contradict(

@@ -2292,7 +2292,11 @@ that venue name to coordinates. Only when the venue resolves there does the
 pin move; otherwise it falls back to the existing `StadiumORM` home-stadium
 resolution. **National-team competitions only** (`CatalogLeague.national`,
 since 2026-12-26): the hosts are NFL and MLS grounds, and a followed league's
-clubs were being pinned wherever they played away next. `repository.list_league_games`
+clubs were being pinned wherever they played away next. **Only while the
+tournament is on**: with no game to come and none in the last two days
+(`map_view._still_on`, by the clock, not the phase), every nation is back at
+its home stadium and both fields are null. Before, all 48 stayed at the
+ground of their last match for good. `repository.list_league_games`
 added for the per-team next-match lookup.
 
 ### Map side panel (frontend — superseded by "Box Score: the Map")
@@ -6427,8 +6431,17 @@ were 0.0 to 0.22 km from the stored one and different grounds 0.7 km or
 more. Where the names agreed, 5 of 143 were more than 25 km out ("Estadio
 Beira-Rio" by 1,307 km), which is what rule 4 is for.
 
-**A national team is never checked** (`fixtures_name_home(league)`): its
-"home" game at a tournament is at a host's stadium.
+**A national team's fixtures are never used** (`fixtures_name_home(league)`):
+its "home" game at a tournament is at a host's stadium. They neither check a
+result nor stand in for a missing one, in either job. The second is how
+seven of the 48 World Cup nations came to be saved at a host's ground, Portugal
+in Houston among them: without a record the sweep took the ground of a
+fixture. A nation nothing is known about has no home pin.
+
+Four of the seven were missing only because ESPN and TheSportsDB spell them
+differently ("Türkiye", "Turkey"). `stadiums._SEARCH_NAMES` says what to ask
+for. Two stay without a pin: "Jordan" finds a Formula 1 team, and the United
+States' record names no stadium.
 
 ### Only a sports ground is an answer (`services/geocode.py`)
 
@@ -6490,11 +6503,20 @@ would have reached new teams only.
   `_SAME_GROUND_KM` of it and the fixtures do not contradict it, it stands,
   for one request and no word to TheSportsDB. Only the others are resolved
   once more.
+- **National teams** go through the same re-check under a version of their
+  own (`stadiums.NATION_MATCH_VERSION`, `app_meta` `nation_match_version`),
+  so that checking them asks about no club again. Their fixtures cannot
+  contradict a pin; what does is `StadiumPin.from_a_fixture`: a bare venue
+  with neither a location nor a capacity was taken from a fixture, so it is
+  a host's stadium and never stands (`pin_stands`), wherever the search ends
+  today. A pin found by name is looked for again like a club's.
 - **Followed teams** (`refresh._recheck_team_grounds`, called by
   `refresh_locations`): the same comparison over the team rows, which carry
   no date, so the pass is repeated until one gets an answer for every
   doubtful team and finds a home fixture for every located one; then
-  `app_meta` `team_ground_match_version` closes it.
+  `app_meta` `team_ground_match_version` closes it. Followed nations have a
+  pass of their own (`nations=True`, `nation_ground_match_version`), which
+  needs no home fixture.
 - One function gives the verdict for both jobs (`stadium_cache.pin_stands`).
   The answer moves the pin, or keeps it with its own coordinates and facts
   when it has the very same ground name; a pin found by name gives way to
@@ -6528,8 +6550,9 @@ would have reached new teams only.
   so one at another town's ground of the same name stays.
 - An old row whose club is in none of today's leagues (relegated since) is
   not checked either, and still places games by its ground's name.
-- A national team's saved pin is not checked: its "home" fixtures are at a
-  host's stadium, and there is nothing else to judge it by.
+- A national team's record is believed as it is: there are no home fixtures
+  to compare it with. Many countries play at more than one ground, and the
+  pin is the one TheSportsDB names.
 - A club with no stored home fixture cannot be checked beyond sport and
   country. Its pin is judged once it has one.
 - A result under the club's own name that is really another club's, more
