@@ -5,6 +5,8 @@ helpers, and the two HTTP endpoints (standings ?season= and
 
 from __future__ import annotations
 
+import copy
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 
@@ -209,6 +211,49 @@ async def test_fetch_season_results_returns_finals_only(
     assert [game.id for game in games] == ["espn:hist-1"]
     assert games[0].state is not None
     assert games[0].state.phase is domain.GamePhase.FINAL
+
+
+async def test_fetch_home_venues_names_the_ground_most_home_games_were_at(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths: list[str] = []
+    venues: list[tuple[str, str | None]] = []  # (home id, venue) per game
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        event = _schedule_payload()["events"][0]
+        events = []
+        for index, (home_id, venue) in enumerate(venues):
+            game = copy.deepcopy(event)
+            game["id"] = f"home-{index}"
+            competition = game["competitions"][0]
+            competition["venue"] = {"fullName": venue} if venue else None
+            competition["competitors"][0]["team"]["id"] = home_id
+            competition["competitors"][1]["team"]["id"] = "402" if home_id == "401" else "401"
+            events.append(game)
+        return httpx.Response(200, json={"events": events})
+
+    _route_history(monkeypatch, handler)
+    # Away games and games without a venue do not count.
+    venues[:] = [("401", "Glimmer Hall"), ("401", "Glimmer Hall"), ("401", "Expo Dome")]
+    venues += [("402", "Quarry Bowl")] * 3 + [("401", None)] * 3
+    assert await espn_history.fetch_home_venues(BASKETBALL_LEAGUE, FOXES) == ["Glimmer Hall"]
+    assert paths[0].endswith("/basketball/crestline/teams/401/schedule")
+    # Between two grounds: both, by name.
+    venues[:] = [("401", "Glimmer Hall"), ("401", "Expo Dome")]
+    assert await espn_history.fetch_home_venues(BASKETBALL_LEAGUE, FOXES) == [
+        "Expo Dome",
+        "Glimmer Hall",
+    ]
+    venues.clear()
+    assert await espn_history.fetch_home_venues(BASKETBALL_LEAGUE, FOXES) == []
+
+    # A failed fetch is no answer, not an error; a golfer hosts nobody.
+    _route_history(monkeypatch, lambda request: httpx.Response(404))
+    assert await espn_history.fetch_home_venues(BASKETBALL_LEAGUE, FOXES) == []
+    golf = replace(BASKETBALL_LEAGUE, sport=domain.Sport.GOLF)
+    _route_history(monkeypatch, lambda request: pytest.fail("asked about a golfer"))
+    assert await espn_history.fetch_home_venues(golf, FOXES) == []
 
 
 # ---------------------------------------------------------------------------

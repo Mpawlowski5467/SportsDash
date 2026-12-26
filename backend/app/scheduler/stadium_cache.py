@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.models import domain
 from app.models.orm import StadiumORM
-from app.providers import espn_catalog
+from app.providers import espn_catalog, espn_history
 from app.services import (
     geocode,
     home_grounds,
@@ -204,7 +204,7 @@ async def _resolve_competition_stadium(
     treats them alike: TheSportsDB has no such team, or TheSportsDB could not
     be asked (a 429, a timeout).  Either way the stored fixtures are tried
     next.  The sweep therefore asks first (:func:`_tsdb_answered`) and waits
-    once before calling this for a team TheSportsDB would not answer for, so
+    before calling this for a team TheSportsDB would not answer for, so
     that the fallback — whose pin is permanent and carries no capacity or
     photo — is not taken at the first refusal of a rate-limited provider.
 
@@ -213,13 +213,18 @@ async def _resolve_competition_stadium(
     the by-name query, which is the whole reason these sides used to drop
     off the map instead of falling back like everyone else.
 
+    A club with no home game stored either, as in a winter break, is asked
+    about at ESPN, whose schedule has the whole season: AC Horsens' record
+    has no position and names the ground by a former sponsor.  Only when
+    nothing else placed it, and only once TheSportsDB has answered, for the
+    same reason as above.
+
     A team TheSportsDB knows only by region ("Kyiv, Ukraine") resolves to no
     venue name at all — the enrichment refuses to pass a coarse area off as a
     venue (see :func:`app.services.stadiums._compose_venue`) — so it lands
     here as a miss and stays off the map rather than pinning at the region's
     centroid.
     """
-    country = espn_catalog.league_country_code(league)
     # Where its own home fixtures say it plays: the check on the record found,
     # and the fallback without one — the same a followed team gets, reached by
     # name because there is no team id to key on.
@@ -238,6 +243,43 @@ async def _resolve_competition_stadium(
             team.name,
         )
 
+    located = await _locate_competition_team(league, team, own_venues)
+    if (
+        located is not None
+        or own_venues
+        or league.provider != "espn"
+        or not fixtures_name_home(league)
+        or not stadiums.lookup_settled(
+            team.name,
+            sport=league.sport.value,
+            country=espn_catalog.league_country_code(league),
+        )
+    ):
+        return located
+    try:
+        own_venues = await espn_history.fetch_home_venues(
+            league,
+            domain.Team(
+                id=f"espn:{team.provider_key}",
+                league_id=league.id,
+                name=team.name,
+                abbreviation=team.abbreviation,
+                provider_key=team.provider_key,
+            ),
+        )
+    except Exception:
+        logger.exception(
+            "refresh_competition_stadiums: season lookup failed for %s — skipping", team.name
+        )
+        return None
+    return await _locate_competition_team(league, team, own_venues) if own_venues else None
+
+
+async def _locate_competition_team(
+    league: domain.League, team: espn_catalog.CatalogTeam, own_venues: list[str]
+) -> domain.TeamLocation | None:
+    """The record and the geocoder's part of :func:`_resolve_competition_stadium`."""
+    country = espn_catalog.league_country_code(league)
     enrichment: domain.TeamLocation | None = None
     try:
         enrichment = await lookup_club_ground(

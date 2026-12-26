@@ -51,14 +51,15 @@ logger = logging.getLogger(__name__)
 # the process-wide pacing gate all live in services.tsdb_client.
 _SPORT_LABEL = tsdb_client.SPORT_LABEL
 
-# National teams the search does not find under ESPN's name -> the name that
-# does find them, asked 2026-12-26.  (Jordan finds a Formula 1 team and the
+# Teams the search does not find under ESPN's name -> the name that does find
+# them, asked 2026-12-26: four nations and a club.  (Jordan finds a Formula 1 team and the
 # United States a team without a stadium, under any name tried.)
 _SEARCH_NAMES = {
     "bosnia-herzegovina": "Bosnia",
     "congo dr": "DR Congo",
     "czechia": "Czech Republic",
     "türkiye": "Turkey",
+    "sønderjyske fodbold": "Sonderjyske",
 }
 
 # Bump whenever the rule for accepting a search result changes.  The refresh
