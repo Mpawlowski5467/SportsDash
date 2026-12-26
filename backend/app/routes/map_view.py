@@ -49,7 +49,7 @@ from app.models.orm import GameORM, LeagueORM
 from app.providers import espn_catalog
 from app.schemas import MapGameOut, MapOut, MapTeamOut
 from app.scheduler import jobs
-from app.services import repository, venue_coords, wc_venues, weather
+from app.services import home_grounds, repository, venue_coords, wc_venues, weather
 from app.services.serialize import game_to_out, weather_to_out
 
 logger = logging.getLogger(__name__)
@@ -204,8 +204,8 @@ async def _upcoming_games(
 
     Games (scheduled / in-progress) from every league the user follows in
     whole or in part.  Each game's venue is resolved with no network where
-    possible — the World Cup host table, a followed team's own coordinates,
-    or the name index of already-located teams/stadiums — falling back to the
+    possible — the World Cup host table, the home club's own coordinates, or
+    the name index of already-located teams/stadiums — falling back to the
     Redis venue-coords cache.  A game whose venue resolves nowhere is omitted
     and the returned ``pending`` flag tells the route to kick a background
     geocode, so its pin appears on a later poll rather than blocking the
@@ -222,6 +222,7 @@ async def _upcoming_games(
     located_teams = await repository.list_teams_with_location(session)
     index = venue_coords.build_index(located_teams, await repository.list_located_stadiums(session))
     followed_coords = {team.id: (team.venue_lat, team.venue_lon) for team in located_teams}
+    grounds = await home_grounds.load(session)
     # Per-league standings-group lookups + per-request Redis cache, both built
     # lazily (a venue can host many games; a league's groups load once).
     group_cache: dict[str, dict[str, str]] = {}
@@ -239,7 +240,7 @@ async def _upcoming_games(
         if league is None:
             continue
 
-        coords = _game_in_memory_coords(game, index, followed_coords)
+        coords = _game_in_memory_coords(game, index, followed_coords, grounds)
         if coords is None:
             norm = venue_coords.normalize(game.venue)
             if not norm:
@@ -292,12 +293,14 @@ def _game_in_memory_coords(
     game: GameORM,
     index: dict[str, tuple[float, float]],
     followed_coords: dict[str, tuple[float | None, float | None]],
+    grounds: home_grounds.HomeGrounds,
 ) -> tuple[float, float] | None:
     """A game's venue coordinates from in-memory sources only (no network).
 
     Priority: World Cup host venue → a followed *home* team's own coordinates
-    (a home game) → the located-stadium/team name index.  ``None`` when none
-    apply (the caller then tries the Redis venue cache).
+    (a home game) → a whole-league home club's, when the game is at its usual
+    ground → the located-stadium/team name index.  ``None`` when none apply
+    (the caller then tries the Redis venue cache).
     """
     host = wc_venues.resolve(game.venue)
     if host is not None:
@@ -306,6 +309,9 @@ def _game_in_memory_coords(
         coords = followed_coords.get(game.home_team_id)
         if coords is not None and coords[0] is not None and coords[1] is not None:
             return coords[0], coords[1]
+    at_home = home_grounds.locate(grounds, game)
+    if at_home is not None:
+        return at_home
     norm = venue_coords.normalize(game.venue)
     if norm and norm in index:
         return index[norm]

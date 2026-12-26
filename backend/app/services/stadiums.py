@@ -54,6 +54,9 @@ _SPORT_LABEL = tsdb_client.SPORT_LABEL
 # jobs compare it with the version the saved grounds were matched under and
 # ask again about the ones that look wrong (see :func:`saved_ground_stands`).
 MATCH_VERSION = 1
+# ``app_meta`` key: the version in force for the stadium cache and when it
+# first ran here (``repository.matching_rules_since``).
+MATCH_META_KEY = "stadium_match_version"
 
 # In-process cache: a resolved (or definitively-missed) lookup is reused for
 # the life of the process.  A definitive miss (the search succeeded, nothing

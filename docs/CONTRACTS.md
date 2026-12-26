@@ -2565,6 +2565,8 @@ Two real gaps fixed (both general, not hardcoded):
   team. Each resolved to venue coordinates, priority:
   1. `wc_venues.resolve(game.venue)` (host tournaments — covers the WC);
   2. a followed home team's `venue_lat/lon` (home games);
+     and, since 2026-12-26, the ground of a home club followed through its
+     whole league, when the game is where it usually plays (*Map grounds*);
   3. a venue-name index built from resolved `TeamORM` + `StadiumORM` rows
      (covers away games at any already-located ground), by whole venue
      string and, since 2026-12-26, by the ground's name alone (*Map
@@ -6333,6 +6335,37 @@ cache; the Mac app has no Redis, so the game was left off.
   Toulouse")? Blank matches nothing. It is asked before anything is
   geocoded, because the geocoder puts the two Toulouse names 6.5 km apart.
 
+### The home club's ground (`services/home_grounds.py`)
+
+Some fixture names cannot be matched at all: a sponsor's name shares no word
+with the stored one ("Ghelamco Arena" for "Planet Group Arena, Ghent"), and
+"AFAS Stadion" is both in Alkmaar and in Mechelen. Who is at home settles
+both.
+
+- `load(session)` reads the stored games of every league followed in whole
+  and returns `(league id, club name)` → the name the club's home fixtures
+  use, and the club's own pin. `locate(grounds, game)` gives the pin when
+  the game's home side is that club **and** its venue is that name.
+- **The name must be the club's usual one**: on more of its stored home
+  fixtures than any other, and on at least two. Over a season that leaves
+  out just the home games played somewhere else (an outdoor NHL game, the
+  Hall of Fame game), which must not be placed at the club's own ground.
+- **A pin the fixtures contradict must have been checked**: fetched since
+  the matching rules in force first ran (`stadiums.MATCH_META_KEY`; see
+  *Pins already saved*). Until the sweep has asked, it may be a namesake's
+  ground, and the game stays off the map.
+- Only a row under the club's scoped `stadium_key` counts, matched by its
+  `team_name` inside the league's id space. A name two clubs of that space
+  share places nothing: a fixture does not say which one is at home. A
+  national-team competition is left out, its "home" side being at a host's
+  stadium.
+- `GET /api/map` asks it before the name index, since a club's own ground
+  is better evidence than any ground of the same name, and
+  `refresh_game_venue_coords` does not geocode what it places. It reads
+  only: `repository.matching_rules_since` returns `None` on a database the
+  rules have not run on, and the sweep records them with
+  `start_matching_rules`.
+
 ### Accepting a search result (`services/stadiums.py`, `services/club_countries.py`)
 
 The free key's `searchteams.php` is loose and returns **one** team, so an
@@ -6404,7 +6437,7 @@ would have reached new teams only.
   when they change.
 - **Whole-league teams** (`stadium_cache._recheck_saved_grounds`): a row is
   doubtful when it was fetched before this version first ran on this
-  database (`repository.matching_rules_since`, `app_meta`
+  database (`repository.start_matching_rules`, `app_meta`
   `stadium_match_version`) **and** `venue_coords.contradicted` says the
   team's stored home fixtures speak against it: they name another ground,
   or the saved name is only a part of theirs. The second is how a pin in
@@ -6438,7 +6471,12 @@ would have reached new teams only.
   than 25 km away in the same country, is still believed.
 - The About text of a followed club has the country check but not the
   ground check.
+- A club that moves house after its pin was checked keeps the old pin, and
+  once most of its stored home fixtures name the new ground, its games are
+  placed at the old one too.
+- A game at a ground nobody's pin or usual name covers (a one-off home game
+  elsewhere) stays off the map without Redis.
 
-Tests (hermetic): `test_venue_coords.py`, `test_stadiums.py`,
-`test_geocode.py`, `test_stadium_cache.py`, `test_map_coarse_locations.py`
+Tests (hermetic): `test_venue_coords.py`, `test_home_grounds.py`,
+`test_stadiums.py`, `test_geocode.py`, `test_stadium_cache.py`, `test_map_coarse_locations.py`
 and `test_api.py::test_map_places_a_game_at_a_ground_stored_with_its_town`.

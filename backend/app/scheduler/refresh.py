@@ -28,6 +28,7 @@ from app.services import (
     wiki,
 )
 from app.services.events import player_status_label
+from app.services.home_grounds import fixtures_name_home
 from app.timeutil import ensure_utc, utcnow
 
 from app.scheduler.common import (
@@ -41,7 +42,6 @@ from app.scheduler.common import (
     _team_from_row,
 )
 from app.scheduler.stadium_cache import (
-    fixtures_name_home,
     geocode_club_venue,
     lookup_club_ground,
     refresh_competition_stadiums,
