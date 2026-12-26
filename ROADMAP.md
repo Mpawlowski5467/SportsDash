@@ -66,6 +66,13 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **Quitting the Mac app stops its backend** (2026-12-26, 1.6.1) — ⌘Q, the
+  menu and the Dock left the backend running on port 8765, and the next
+  launch talked to it: after an update, the new window ran on the old
+  version's code. Only closing the window was clean. The shell now also
+  stops its backend on the event a macOS quit sends, and at launch it stops
+  a SportsDash backend whose app is gone, so updating from 1.3.0 or newer
+  works too. Found by testing the 1.6.0 download.
 - **Soccer's goals and shootouts** (2026-12-26, 1.6.0) — a box score shows
   the goals on a strip per team, with the scorers and their minutes under
   it, and extra time when it was played. The Golden Boot is ESPN's list for
@@ -617,8 +624,8 @@ The desktop app exists; making it *easy to get and trust* is the next step.
   the checklist in [CONTRIBUTING.md](CONTRIBUTING.md#release-checklist).
 - **Code signing + notarization** — pipeline fully wired (2026-07-12) but
   **deliberately dormant**: SportsDash is a free open-source project, so
-  releases ship unsigned (right-click → Open past Gatekeeper, or build
-  from source). If that ever changes, enrolling in the Apple Developer
+  releases ship unsigned (System Settings → Privacy & Security → Open
+  Anyway past Gatekeeper, or build from source). If that ever changes, enrolling in the Apple Developer
   Program and adding the six `APPLE_*` repo secrets (docs/desktop.md)
   turns signing on with no code changes.
   *Verify:* after the secrets exist, push a throwaway `v*` tag and run
