@@ -11,8 +11,7 @@
 // existing PNG.
 //
 // Only what has been redrawn in the Box Score look is shot. The team profile
-// and the setup wizard get their shots back when they are. The Map is redrawn
-// and its shots are still to be added (ROADMAP, "The pictures of them").
+// and the setup wizard get their shots back when they are.
 //
 // What a shot shows depends on what is followed and on the date, so the
 // choices are environment variables rather than edits to this file. Pick
@@ -25,6 +24,8 @@
 //   SD_LEADERS_LEAGUE    League picker option           (NHL)
 //   SD_BRACKET_LEAGUE    League picker option           (MLB)
 //   SD_RESULTS_TEAM      Results team picker option     (unset = the default)
+//   SD_MAP_TEAM          team whose stadium the Map flies to
+//                                                       (unset = the first one)
 //   SD_TEAM_COLOURS      followed team id for the Team colours tile
 //                                                       (unset = the app's pick)
 //   SD_TIMEZONE          browser time zone              (the machine's)
@@ -185,6 +186,24 @@ await safely("news", async () => {
   await tab(page, "News");
   await settle(page, 1500);
   await shoot(page, "news");
+});
+
+// Map — where the followed teams play next, then one stadium up close.
+// MapLibre needs a moment to fetch tiles and settle after each move.
+await safely("map", async () => {
+  await tab(page, "Map");
+  await page.locator("button.sd-map-pin").first().waitFor({ timeout: 20000 });
+  await settle(page, 5000);
+  await shoot(page, "map");
+});
+await safely("map-stadium", async () => {
+  await page.getByRole("button", { name: "Stadiums", exact: true }).first().click();
+  await settle(page, 3000);
+  // From the list, not the pin: a pin can be inside a count.
+  const list = page.locator(".sd-map-side button");
+  await (env.SD_MAP_TEAM ? list.filter({ hasText: env.SD_MAP_TEAM }) : list).first().click();
+  await settle(page, 9000);
+  await shoot(page, "map-stadium");
 });
 
 await page.context().close();
