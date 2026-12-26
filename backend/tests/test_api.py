@@ -2269,6 +2269,50 @@ async def test_map_pins_a_club_at_home_and_a_nation_at_its_next_host_venue(
     assert guest["next_opponent"] == "Copper Valley Rams"
 
 
+async def test_map_pins_a_nation_at_home_once_its_tournament_is_over(
+    client: AsyncClient,
+    db: async_sessionmaker[AsyncSession],
+    competition_fields: dict[str, list[CatalogTeam]],
+) -> None:
+    """The live fault: months later, all 48 nations still at their last ground.
+
+    The rest day before a final is not the end of it, and a fixture nobody
+    ever updated is no game to come.
+    """
+    nation = CatalogTeam(provider_key="9", name="Republic of Larkland", abbreviation="LRK")
+    competition_fields.update(worldcup=[nation])
+    await _add_catalog_league(db, "worldcup", follow_all=True)
+    await _cache_stadium(db, "espn:soccer:9", nation.name, "Larkland National", 40.0, -90.0)
+    async with db() as session:
+        for number, phase in enumerate(("final", "scheduled")):
+            session.add(
+                GameORM(
+                    id=f"worldcup-{number}",
+                    league_id="worldcup",
+                    home_name="Copper Valley Rams",
+                    away_name=nation.name,
+                    start_time=utcnow() - timedelta(days=1, hours=number),
+                    venue="Arrowhead Stadium",
+                    phase=phase,
+                )
+            )
+        await session.commit()
+
+    async def venue() -> tuple[str, str | None]:
+        pin = _competition_pins((await client.get("/api/map")).json())["worldcup:9"]
+        return pin["venue"], pin["next_opponent"]
+
+    assert await venue() == ("GEHA Field at Arrowhead Stadium", "Copper Valley Rams")
+
+    async with db() as session:
+        for number in range(2):
+            game = await session.get(GameORM, f"worldcup-{number}")
+            assert game is not None
+            game.start_time = utcnow() - timedelta(days=3, hours=number)
+        await session.commit()
+    assert await venue() == ("Larkland National", None)
+
+
 async def test_map_does_not_pin_team_at_another_leagues_legacy_stadium(
     client: AsyncClient,
     db: async_sessionmaker[AsyncSession],

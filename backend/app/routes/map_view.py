@@ -72,15 +72,29 @@ class _NextMatch:
     start_time: datetime
 
 
+# How long after its last game a tournament's teams stay at the host venues.
+_TOURNAMENT_OVER_AFTER = timedelta(days=2)
+
+
+def _still_on(games: list[GameORM], now: datetime) -> bool:
+    """Whether a tournament has a game to come, or had one in the last two days.
+
+    By the clock alone, not the phase: a fixture an app that was closed for
+    months still holds as "scheduled" is long over.
+    """
+    starts = (timeutil.ensure_utc(game.start_time) for game in games)
+    return any(start is not None and start >= now - _TOURNAMENT_OVER_AFTER for start in starts)
+
+
 def _next_match_by_team(games: list[GameORM]) -> dict[str, _NextMatch]:
     """Map each team (by casefolded name) to its next-or-latest match.
 
     ``games`` is the league's full fixture list.  For each team we prefer
     the earliest still-to-play match (scheduled or live); if none remain —
-    the nation is out, or the tournament is over — we fall back to its most
-    recent match so it keeps a sensible pin until the whole competition
-    drops off the map.  The opponent is recorded relative to the team, so
-    the info panel can read "vs {opponent}".
+    the nation is out — we fall back to its most recent match so it keeps a
+    sensible pin until the tournament is over (:func:`_still_on`).  The
+    opponent is recorded relative to the team, so the info panel can read
+    "vs {opponent}".
     """
     upcoming: dict[str, _NextMatch] = {}  # earliest still-to-play, per team
     past: dict[str, _NextMatch] = {}  # latest already-played, per team
@@ -364,9 +378,10 @@ async def _competition_teams(
     Whenever a national-team competition has fixtures at a known
     host-country stadium (a World Cup-style tournament), each nation pins at
     its next-match host venue instead of its home ground; with no such
-    fixtures, the field falls back to home stadiums.  Clubs always pin at
-    home: the 2026 hosts are NFL and MLS grounds, so a club's next away game
-    is often at one, and it does not live there.
+    fixtures, or once the tournament is over, the field falls back to home
+    stadiums.  Clubs always pin at home: the 2026 hosts are NFL and MLS
+    grounds, so a club's next away game is often at one, and it does not live
+    there.
 
     Per-league failures are isolated (an unreachable catalog can't break
     the followed-team map); a competition team whose
@@ -393,11 +408,11 @@ async def _competition_teams(
         # Where each nation plays next — a host-country stadium for a World
         # Cup-style tournament.  Resolved from the league's synced fixtures so
         # the pin sits where the team actually plays, not at its home ground.
-        next_by_team = (
-            _next_match_by_team(await repository.list_league_games(session, league_row.id))
-            if catalog_league.national
-            else {}
-        )
+        next_by_team: dict[str, _NextMatch] = {}
+        if catalog_league.national:
+            games = await repository.list_league_games(session, league_row.id)
+            if _still_on(games, timeutil.utcnow()):
+                next_by_team = _next_match_by_team(games)
         # Standings group per team (e.g. "Group A") so the map can filter the
         # field by group; absent until standings are fetched.
         group_by_team = await _group_by_team(session, league_row.id)

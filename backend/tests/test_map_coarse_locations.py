@@ -493,6 +493,49 @@ async def test_followed_team_moves_from_a_namesakes_ground_to_its_own(
     assert geocoded == []
 
 
+@pytest.fixture
+def a_nation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the followed team's league one of national teams."""
+    monkeypatch.setattr(
+        espn_catalog, "get_catalog_league", lambda league_id: SimpleNamespace(national=True)
+    )
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_followed_nation_leaves_a_tournament_hosts_ground(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    a_nation: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    known: bool,
+) -> None:
+    """Saved from its "home" game there; to its own ground, or off the map."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        record = {"strTeam": TEAM_NAME, "strSport": "Soccer", "strStadium": REAL_VENUE}
+        return httpx.Response(200, json={"teams": [record] if known else None})
+
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue="NRG Stadium")
+    async with db() as session:
+        await repository.set_team_location(session, TEAM_ID, "NRG Stadium", 29.6847, -95.4107)
+        await session.commit()
+
+    await scheduler_refresh.refresh_locations()
+
+    row = await _team_row(db)
+    assert row.home_venue == (REAL_VENUE if known else None)
+    assert "NRG Stadium" not in geocoded
+
+    # Checked under these rules: the next pass does not doubt it again.
+    async with db() as session:
+        await repository.set_team_location(session, TEAM_ID, "NRG Stadium", 29.6847, -95.4107)
+        await session.commit()
+    await scheduler_refresh.refresh_locations()
+    assert (await _team_row(db)).home_venue == "NRG Stadium"
+
+
 async def test_followed_team_keeps_its_ground_until_there_is_an_answer(
     db: async_sessionmaker[AsyncSession],
     refresh_jobs: None,
