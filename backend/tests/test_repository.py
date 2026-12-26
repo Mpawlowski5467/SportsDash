@@ -3104,6 +3104,31 @@ async def test_find_team_stadium_needs_name_match(session: AsyncSession) -> None
     assert found is not None and found.key == "espn:nfl:1"
 
 
+async def test_list_located_stadiums_leaves_out_a_row_its_team_has_replaced(
+    session: AsyncSession,
+) -> None:
+    """The old row stays for an older build, but its pin may be the wrong one
+    the team's own row was corrected from: it must not place games any more."""
+    session.add(_legacy_stadium())
+    session.add(_legacy_stadium("espn:2", "Saltmarsh Otters"))
+
+    async def located() -> set[str]:
+        await session.flush()
+        return {row.key for row in await repository.list_located_stadiums(session)}
+
+    # Until its team has a row of its own, an old row is all there is …
+    assert await located() == {LEGACY_ONE, "espn:2"}
+    # … and another league's team of the same number is not its team.
+    await repository.upsert_stadium(session, "espn:nhl:1", NHL_ONE, venue="Rink", lat=1.0, lon=2.0)
+    assert await located() == {LEGACY_ONE, "espn:2", "espn:nhl:1"}
+
+    await repository.upsert_stadium(session, "espn:nfl:1", NFL_ONE, venue="Dome", lat=3.0, lon=4.0)
+    assert await located() == {"espn:2", "espn:nhl:1", "espn:nfl:1"}
+    # Taken off the map counts as well.
+    await repository.upsert_stadium(session, "espn:nfl:1", NFL_ONE, venue=None, lat=None, lon=None)
+    assert await located() == {"espn:2", "espn:nhl:1"}
+
+
 async def test_find_team_stadium_reads_the_legacy_row_of_the_leagues_own_provider(
     session: AsyncSession,
 ) -> None:

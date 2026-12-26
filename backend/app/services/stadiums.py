@@ -40,6 +40,7 @@ import re
 from dataclasses import dataclass
 
 from app.models.domain import TeamLocation
+from app.providers.http_util import TransientProviderError
 from app.services import tsdb_client
 from app.services.club_countries import club_countries
 from app.services.venue_coords import normalize, same_ground
@@ -53,7 +54,7 @@ _SPORT_LABEL = tsdb_client.SPORT_LABEL
 # Bump whenever the rule for accepting a search result changes.  The refresh
 # jobs compare it with the version the saved grounds were matched under and
 # ask again about the ones that look wrong (see :func:`saved_ground_stands`).
-MATCH_VERSION = 1
+MATCH_VERSION = 2
 # ``app_meta`` key: the version in force for the stadium cache and when it
 # first ran here (``repository.matching_rules_since``).
 MATCH_META_KEY = "stadium_match_version"
@@ -123,8 +124,9 @@ async def lookup_stadium(
         _cache[cache_key] = None
         return None
 
-    location = await _build_location(team)
-    _cache[cache_key] = location
+    location, complete = await _build_location(team)
+    if complete:  # else the ground's own record was refused: ask again later
+        _cache[cache_key] = location
     if _carries_name(team, name):
         _exact.add(cache_key)
     return location
@@ -149,7 +151,8 @@ def lookup_settled(team_name: str, *, sport: str | None = None, country: str | N
     ``None`` from a lookup means either "TheSportsDB has no such team" or
     "TheSportsDB could not be asked" (a rate-limited 429, a timeout).  Only
     the first is an answer, and only answers — a hit or a definitive miss —
-    are kept in the lookup cache, so membership there is the difference.  A
+    are kept in the lookup cache, so membership there is the difference (a hit
+    whose ground's own record was refused is only half an answer).  A
     caller that got ``None`` and finds the lookup unsettled knows nothing
     about the team yet and should ask again later rather than record a miss.
 
@@ -193,7 +196,7 @@ async def lookup_team_info(
     if team is not None:
         description = _clean(team.get("strDescriptionEN"))
         founded = _coerce_int(team.get("intFormedYear"))
-        venue = await _lookup_venue(team.get("idVenue"))
+        _, venue = await _lookup_venue(team.get("idVenue"))
         venue_description = _clean(venue.get("strStadiumDescription")) if venue else None
         if description is not None or founded is not None or venue_description is not None:
             info = TeamInfo(
@@ -222,7 +225,7 @@ async def _search_team(
       which the caller is free to cache.
     """
     payload = await _get_json("searchteams.php", {"t": name})
-    if payload is None:
+    if payload is None or payload is _NO_ANSWER:
         # The call failed — distinct from "no such team".  Signal transient.
         return False, None
     teams = payload.get("teams") if isinstance(payload, dict) else None
@@ -284,8 +287,13 @@ def _best_match(candidates: list[dict], name: str) -> dict | None:
     return candidates[0] if candidates else None
 
 
-async def _build_location(team: dict) -> TeamLocation | None:
+async def _build_location(team: dict) -> tuple[TeamLocation | None, bool]:
     """Assemble a :class:`TeamLocation` from a search hit (+ venue lookup).
+
+    The flag is ``False`` when the venue lookup got no answer (a rate-limited
+    429, a timeout), so what it would have added is unknown rather than
+    absent.  Its position is the one worth having: kept without it for the
+    life of the process, a ground was searched for by name instead.
 
     The search result supplies the stadium name, location text and
     capacity; a follow-up ``lookupvenue.php`` (when the hit carries an
@@ -302,7 +310,7 @@ async def _build_location(team: dict) -> TeamLocation | None:
     stadium = _clean(team.get("strStadium"))
     location = _clean(team.get("strLocation"))
     if stadium is None and location is None:
-        return None
+        return None, True
 
     capacity = _coerce_int(team.get("intStadiumCapacity"))
     image_url = _clean(team.get("strStadiumThumb"))
@@ -310,7 +318,7 @@ async def _build_location(team: dict) -> TeamLocation | None:
     lat: float | None = None
     lon: float | None = None
 
-    venue = await _lookup_venue(team.get("idVenue"))
+    answered, venue = await _lookup_venue(team.get("idVenue"))
     if venue is not None:
         capacity = capacity or _coerce_int(venue.get("intCapacity"))
         image_url = image_url or _clean(venue.get("strThumb")) or _clean(venue.get("strFanart1"))
@@ -323,7 +331,7 @@ async def _build_location(team: dict) -> TeamLocation | None:
         stadium = stadium or _clean(venue.get("strVenue"))
 
     venue_name = _compose_venue(stadium, location)
-    return TeamLocation(
+    built = TeamLocation(
         venue=venue_name,
         lat=lat,
         lon=lon,
@@ -333,22 +341,28 @@ async def _build_location(team: dict) -> TeamLocation | None:
         location=location,
         surface=None,
     )
+    return built, answered
 
 
-async def _lookup_venue(id_venue: object) -> dict | None:
-    """Fetch ``lookupvenue.php`` for an ``idVenue``; ``None`` if absent/failed.
+async def _lookup_venue(id_venue: object) -> tuple[bool, dict | None]:
+    """Fetch ``lookupvenue.php`` for an ``idVenue``: ``(answered, venue)``.
+
+    ``answered`` is ``False`` only when the request was refused or timed out;
+    a record that does not exist, or cannot be read, is an answer.
 
     TheSportsDB encodes ``idVenue`` as a string and uses ``"0"``/``""`` for
     "no venue record", so those are treated as absent (no call made).
     """
     venue_id = _clean(str(id_venue)) if id_venue is not None else None
     if venue_id is None or venue_id == "0":
-        return None
+        return True, None
     payload = await _get_json("lookupvenue.php", {"id": venue_id})
+    if payload is _NO_ANSWER:
+        return False, None
     venues = payload.get("venues") if isinstance(payload, dict) else None
     if not isinstance(venues, list) or not venues or not isinstance(venues[0], dict):
-        return None
-    return venues[0]
+        return True, None
+    return True, venues[0]
 
 
 def _compose_venue(stadium: str | None, location: str | None) -> str | None:
@@ -396,6 +410,17 @@ def is_area_only_venue(venue: str | None, location: str | None) -> bool:
     if not venue or not location:
         return False
     return venue.strip().casefold() == location.strip().casefold()
+
+
+def found_by_name(lat: float, lon: float) -> bool:
+    """Whether saved coordinates came from a search for the ground's name.
+
+    Nothing records it, but the numbers tell: the public map gives seven
+    decimals, a record's own position is kept to five (:func:`_parse_map`).
+    A record's position can be trusted; until :data:`MATCH_VERSION` 2 the
+    search took any place with the name for the ground.
+    """
+    return (round(lat, 5), round(lon, 5)) != (lat, lon)
 
 
 def saved_ground_stands(
@@ -503,8 +528,13 @@ def _parse_map(text: str | None) -> tuple[float, float] | None:
     return round(lat, 5), round(lon, 5)
 
 
+# What ``_get_json`` returns when the request was refused or timed out, for a
+# caller that has to tell that from an empty answer.
+_NO_ANSWER = object()
+
+
 async def _get_json(endpoint: str, params: dict[str, str]) -> object | None:
-    """Fetch + JSON-decode one endpoint; ``None`` on any failure.
+    """Fetch + JSON-decode one endpoint; ``None`` or ``_NO_ANSWER`` on failure.
 
     The free tier answers a rate-limited request with an HTML body (HTTP
     429) and an empty body for some misses, so JSON decoding is guarded;
@@ -522,11 +552,11 @@ async def _get_json(endpoint: str, params: dict[str, str]) -> object | None:
         if not response.content or not response.text.strip():
             return None
         return response.json()
-    except Exception:
+    except Exception as exc:
         logger.warning(
             "stadiums: lookup failed (%s params=%s) — returning None",
             endpoint,
             params,
             exc_info=True,
         )
-        return None
+        return _NO_ANSWER if isinstance(exc, TransientProviderError) else None

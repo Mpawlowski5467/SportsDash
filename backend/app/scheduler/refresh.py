@@ -18,6 +18,7 @@ from app.models.domain import INDIVIDUAL_SPORTS, EventType, GameEvent, Sport
 from app.models.orm import PlayerFollowORM, PlayerORM
 from app.providers import espn_catalog
 from app.services import (
+    geocode,
     news,
     notify,
     notify_prefs,
@@ -42,10 +43,13 @@ from app.scheduler.common import (
     _team_from_row,
 )
 from app.scheduler.stadium_cache import (
+    StadiumPin,
     geocode_club_ground,
     lookup_club_ground,
+    pin_stands,
     refresh_competition_stadiums,
     refresh_game_venue_coords,
+    still_found_there,
 )
 
 logger = logging.getLogger(__name__)
@@ -877,56 +881,60 @@ async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
     """Ask again about followed teams that older matching rules may have put wrong.
 
     The followed-team twin of the stadium sweep's re-check: a team whose own
-    home fixtures name another ground than the saved one is resolved once
-    more, and moved, kept or taken off the map by the answer.  Runs once per
-    ``stadiums.MATCH_VERSION``, and again on a later pass while a team has no
-    home fixture to compare with or TheSportsDB gave no answer for it.
+    home fixtures name another ground than the saved one, or whose pin came
+    from a search for the ground's name that no longer ends there, is resolved
+    once more, and moved, kept or taken off the map by the answer.  Runs once
+    per ``stadiums.MATCH_VERSION``, and again on a later pass while a team has
+    no home fixture to compare with or got no answer.
     """
     version = str(stadiums.MATCH_VERSION)
     async with session_scope() as session:
         if await repository.get_meta(session, _TEAM_GROUND_MATCH_META_KEY) == version:
             return
         complete = True
-        doubtful: list[tuple[domain.League, domain.Team, domain.TeamLocation]] = []
+        doubtful: list[tuple[domain.League, domain.Team, StadiumPin, bool]] = []
         for row in await repository.list_teams(session):
             league = leagues.get(row.league_id)
-            if league is None or row.venue_lat is None or not fixtures_name_home(league):
+            if league is None or not fixtures_name_home(league):
+                continue
+            if row.venue_lat is None or row.venue_lon is None:
                 continue
             own_venues = await repository.most_common_home_venues(session, row.id)
             if not own_venues:
                 complete = False
-            elif venue_coords.contradicted(row.home_venue, own_venues):
-                saved = domain.TeamLocation(
-                    venue=row.home_venue, capacity=row.venue_capacity, location=row.venue_location
-                )
-                doubtful.append((league, _team_from_row(row), saved))
+            pin = StadiumPin(
+                venue=row.home_venue,
+                lat=row.venue_lat,
+                lon=row.venue_lon,
+                capacity=row.venue_capacity,
+                location=row.venue_location,
+            )
+            contradicted = venue_coords.contradicted(pin.venue, own_venues)
+            if contradicted or pin.found_by_name:
+                doubtful.append((league, _team_from_row(row), pin, contradicted))
 
-    for league, team, saved in doubtful:
+    for league, team, pin, contradicted in doubtful:
+        country = espn_catalog.league_country_code(league)
+        if not contradicted and await still_found_there(pin, country):
+            continue
         provider = _provider_for(league)
         if provider is None:
             continue
+        unanswered = geocode.unanswered()
         location = await _resolve_team_location(provider, league, team)
-        known = {
-            "sport": league.sport.value,
-            "country": espn_catalog.league_country_code(league),
-        }
-        if not stadiums.lookup_settled(team.name, **known):
+        known = {"sport": league.sport.value, "country": country}
+        hit = await stadiums.lookup_stadium(team.name, **known)
+        stands = await pin_stands(pin, location, hit, country)
+        settled = stadiums.lookup_settled(team.name, **known)
+        if not settled or geocode.unanswered() != unanswered:
             complete = False
             continue
-        if location is not None and location.lat is not None:
-            if venue_coords.ground_name(location.venue) == venue_coords.ground_name(saved.venue):
-                continue
-        elif stadiums.saved_ground_stands(
-            await stadiums.lookup_stadium(team.name, **known),
-            venue=saved.venue,
-            location=saved.location,
-            capacity=saved.capacity,
-        ):
+        if stands:
             continue
         logger.info(
             "refresh_locations: %s was pinned at %r — moved to %r",
             team.id,
-            saved.venue,
+            pin.venue,
             location.venue if location else None,
         )
         await _store_team_location(team.id, location)

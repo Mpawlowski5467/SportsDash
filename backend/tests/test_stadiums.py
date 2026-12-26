@@ -435,6 +435,57 @@ async def test_lookup_stadium_takes_the_venue_records_name_when_the_hit_has_none
     assert location.venue == "Cinder Arena, Elmshire, Wessex"
 
 
+async def test_a_hit_whose_grounds_record_was_refused_is_not_settled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live fault: the search was answered and the ground's record, which
+    has its position, was not.  Kept like that for the life of the process,
+    the club was searched for on the map by name instead."""
+    refused = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "searchteams.php" in request.url.path:
+            team = {"strTeam": "Cinder Foxes", "strStadium": "Cinder Arena", "idVenue": "4242"}
+            return httpx.Response(200, json={"teams": [team]})
+        if refused:
+            return httpx.Response(429, text="<html>rate limited</html>")
+        return httpx.Response(200, json={"venues": [{"strMap": "39.121667, -94.823056"}]})
+
+    install_tsdb_handler(monkeypatch, handler)
+
+    location = await stadiums.lookup_stadium("Cinder Foxes")
+    assert location is not None and (location.venue, location.lat) == ("Cinder Arena", None)
+    assert stadiums.matched_by_name("Cinder Foxes") is True
+    assert stadiums.lookup_settled("Cinder Foxes") is False
+
+    refused = False
+    location = await stadiums.lookup_stadium("Cinder Foxes")
+    assert location is not None and (location.lat, location.lon) == (39.12167, -94.82306)
+    assert stadiums.lookup_settled("Cinder Foxes") is True
+
+
+async def test_a_hit_without_a_grounds_record_is_settled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty body is TheSportsDB's way of saying there is none."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "searchteams.php" in request.url.path:
+            team = {"strTeam": "Cinder Foxes", "strStadium": "Cinder Arena", "idVenue": "4242"}
+            return httpx.Response(200, json={"teams": [team]})
+        return httpx.Response(200, content=b"")
+
+    install_tsdb_handler(monkeypatch, handler)
+
+    assert await stadiums.lookup_stadium("Cinder Foxes") is not None
+    assert stadiums.lookup_settled("Cinder Foxes") is True
+
+
+def test_found_by_name_tells_the_map_search_from_a_record() -> None:
+    assert stadiums.found_by_name(48.2470138, 14.3264913) is True
+    assert stadiums.found_by_name(56.4, -3.7788331) is True
+    record = stadiums._parse_map("56.005278, -3.752778")
+    assert record is not None and stadiums.found_by_name(*record) is False
+
+
 def test_compose_venue_joins_stadium_and_location() -> None:
     assert stadiums._compose_venue("Cinder Arena", "Elmshire, Wessex") == (
         "Cinder Arena, Elmshire, Wessex"
