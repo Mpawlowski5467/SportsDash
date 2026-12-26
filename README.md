@@ -42,6 +42,8 @@ seconds in 1080p with sound.*
 | ![Calendar — a week of games in day columns, with a golf tournament and a race weekend as bars](docs/screenshots/calendar.png) | ![Results — one team's season record, form, streak and scoring, then its games by month](docs/screenshots/results.png) |
 | **Stat leaders** | **News** |
 | ![Leaders — a league's points leaders](docs/screenshots/leaders.png) | ![News — the top story and the headlines under it](docs/screenshots/news.png) |
+| **Map** | **A stadium up close** |
+| ![Map — three live games with their scores, the other venues of the next three days, and the Bills' trip to Los Angeles](docs/screenshots/map.png) | ![Map — Madison Square Garden among 3D buildings, with the next games there](docs/screenshots/map-stadium.png) |
 
 ![Bracket — playoff series, round by round](docs/screenshots/bracket.png)
 
@@ -109,13 +111,14 @@ screenshots from a running app.
   that fell on today's date, pulled from the last five seasons of archives.
 - **News** — aggregated headlines (ESPN + Google News + RSS): a top story,
   a filter for each team or league you follow, and an in-app reader.
-- **Map** — your followed teams' (and every active competition's) home venues
-  on a MapLibre map with 3D buildings; click a pin for stadium facts and
-  fixtures. A team whose ground can't be pinned accurately is left off rather
-  than placed approximately.
-- **Team & nation profiles** — click a team in a standings table or on the
-  map to open one page for it: next match, recent form, fixtures, results,
-  roster, news, and stadium.
+- **Map** — where your teams play next, on an atlas that opens into streets
+  and 3D buildings. A pin is a team's code and when it plays; a live game
+  keeps its score beside it, and a dashed line follows a team on the road.
+  Or switch to every stadium, tour your teams' grounds, or find the venue
+  nearest you.
+- **Team & nation profiles** — click a team in a standings table, or **Team
+  page** on the Map, to open one page for it: next match, recent form,
+  fixtures, results, roster, news, and stadium.
 - **Score line** — a band under the masthead that carries today's scores on
   every tab. It can be switched off in Settings.
 - **Notifications** — pushed to your own [ntfy](https://ntfy.sh) topic:
@@ -143,16 +146,16 @@ the panels and sheets that open over it.
 | **League** | Pick one of your leagues (and, for ESPN team sports, a season) and drill in through three sub-tabs: **Standings** (sport-appropriate columns, conference/division grouping, a top-ten leaders board, and a panel for each team you follow), **Leaders** (stat leaders, or the soccer Golden Boot), and **Bracket** (cup knockouts and best-of-N playoff series, grouped by round). Leaders and Bracket are for the current season only. |
 | **Results** | One followed team's season: record, last-eight form, streak, scoring, and place in the table, then every **final** by month, newest first, and the next games. Pick the team and the season at the top. |
 | **News** | Aggregated headlines (ESPN + Google News + RSS): a top story, the rest newest first, a filter for each team or league you follow, and an in-app reader. |
-| **Map** | Your followed teams' — and every active competition's — home venues on a MapLibre world map with 3D buildings. Click a pin for stadium facts, current weather, and upcoming fixtures there. A pin only appears once the ground is known well enough to place it precisely; a team whose stadium no data source names stays off the map instead of being dropped on the middle of its county. |
+| **Map** | **Upcoming games**: every venue where a followed team or competition plays in the days you pick, a live game with its score. **Stadiums**: the home grounds themselves. Pick a pin, or a name from the list beside the map, and the panel shows the venue, its weather, and what is on there next. **Team travel** follows a team's next trip; **Tour my teams** flies from ground to ground; **Near me** goes to the closest. A pin only appears once the ground is known well enough to place it precisely; a team whose stadium no data source names stays off the map instead of being dropped on the middle of its county. |
 
 **Panels and sheets (click to open):**
 
 - **Box score** — click any game: line scores, top performers, win
   probability and odds, key moments, and highlight clips where ESPN has them.
 - **Team / nation profile** — click a team in a League standings table, or
-  its pin on the Map, to open one page for it: next match, recent form,
-  fixtures, results, roster, news, and home stadium (with a jump-to-Map
-  button).
+  **Team page** on the Map, to open one page for it: next match, recent
+  form, fixtures, results, roster, news, and home stadium (with a
+  jump-to-Map button).
 - **Setup wizard** — *Manage teams* (and the first-run screen): choose
   leagues and teams, or **Follow all** a whole competition. *Manage teams*
   opens on what you already follow, and saving keeps everything you left
