@@ -19,12 +19,14 @@ from app.models.orm import StadiumORM
 from app.providers import espn_catalog
 from app.services import (
     geocode,
+    home_grounds,
     repository,
     stadiums,
     venue_coords,
     wc_venues,
 )
 from app.services.club_countries import club_countries
+from app.services.home_grounds import fixtures_name_home
 from app.timeutil import ensure_utc, utcnow
 
 from app.scheduler.common import (
@@ -94,16 +96,6 @@ async def all_follow_all_leagues() -> list[domain.League]:
         except Exception:
             logger.exception("all_follow_all_leagues: bad league row %r — skipping", row.id)
     return leagues
-
-
-def fixtures_name_home(league: domain.League) -> bool:
-    """Whether a team's home fixtures are played at its own ground.
-
-    Not in a national-team competition: a tournament's "home" side is at
-    whichever host stadium the draw gave it.
-    """
-    catalog_league = espn_catalog.get_catalog_league(league.id)
-    return catalog_league is None or not catalog_league.national
 
 
 async def geocode_club_venue(venue: str, country: str | None) -> tuple[float, float] | None:
@@ -272,11 +264,6 @@ async def _tsdb_answered(league: domain.League, team: espn_catalog.CatalogTeam) 
             team.name,
         )
     return stadiums.lookup_settled(team.name, sport=sport, country=country)
-
-
-# ``app_meta`` key: the ``stadiums.MATCH_VERSION`` in force and when it first
-# ran here (``repository.matching_rules_since``).
-_STADIUM_MATCH_META_KEY = "stadium_match_version"
 
 
 async def _doubtful_ground(
@@ -507,8 +494,8 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
         fruitless_pauses = 0  # pauses after which it still did not answer
 
         async with session_scope() as session:
-            matched_since = await repository.matching_rules_since(
-                session, _STADIUM_MATCH_META_KEY, stadiums.MATCH_VERSION
+            matched_since = await repository.start_matching_rules(
+                session, stadiums.MATCH_META_KEY, stadiums.MATCH_VERSION
             )
 
         fields: list[tuple[domain.League, list[espn_catalog.CatalogTeam]]] = []
@@ -694,6 +681,7 @@ async def refresh_game_venue_coords() -> None:
                 await repository.list_teams_with_location(session),
                 await repository.list_located_stadiums(session),
             )
+            grounds = await home_grounds.load(session)
 
         # Distinct venue names not already resolvable in-memory or cached.
         pending: list[str] = []
@@ -701,7 +689,7 @@ async def refresh_game_venue_coords() -> None:
         for game in games:
             venue = game.venue
             norm = venue_coords.normalize(venue)
-            if not norm or norm in seen:
+            if not norm or norm in seen or home_grounds.locate(grounds, game) is not None:
                 continue
             seen.add(norm)
             if wc_venues.resolve(venue) is not None or norm in index:

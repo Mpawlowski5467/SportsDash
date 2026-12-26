@@ -1948,6 +1948,55 @@ async def test_map_places_a_game_at_a_ground_stored_with_its_town(
     assert placed["venue"] == "Quarry Park"
 
 
+async def test_map_places_a_home_game_whatever_the_fixture_calls_the_ground(
+    client: AsyncClient, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new sponsor's name, in a league followed in whole and without Redis."""
+    from app.scheduler import jobs
+    from app.services import repository, stadiums
+
+    monkeypatch.setattr(get_settings(), "redis_url", None)
+    monkeypatch.setattr(jobs, "kick_locations_if_pending", lambda: None)
+    monkeypatch.setattr(jobs, "kick_competition_stadiums", lambda: None)
+
+    async with db() as session:
+        league = await session.get(LeagueORM, LEAGUE_ID)
+        assert league is not None
+        league.follow_all = True
+        await repository.start_matching_rules(
+            session, stadiums.MATCH_META_KEY, stadiums.MATCH_VERSION
+        )
+        await repository.upsert_stadium(
+            session,
+            repository.stadium_key(league, "9001"),
+            "Quarry Villa",
+            venue="Quarry Park, Aston, Elmshire",
+            lat=52.5092,
+            lon=-1.8848,
+        )
+        for number, home in enumerate(("Quarry Villa", "Quarry Villa", "Mystery A")):
+            session.add(
+                GameORM(
+                    id=f"mock:vc-map-sponsor-{number}",
+                    league_id=LEAGUE_ID,
+                    home_team_id=None,
+                    away_team_id=None,
+                    home_name=home,
+                    away_name="Mystery B",
+                    start_time=utcnow() + timedelta(hours=8 + number),
+                    venue="Sponsor Arena",
+                    phase="scheduled",
+                )
+            )
+        await session.commit()
+
+    games = {game["game_id"]: game for game in (await client.get("/api/map")).json()["games"]}
+    placed = games["mock:vc-map-sponsor-0"]
+    assert (placed["lat"], placed["lon"]) == (52.5092, -1.8848)
+    assert placed["venue"] == "Sponsor Arena"  # shown as the fixture has it
+    assert "mock:vc-map-sponsor-2" not in games  # another club's "home" game there
+
+
 async def test_map_without_redis_omits_unresolved_venues_without_kick(
     client: AsyncClient, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:

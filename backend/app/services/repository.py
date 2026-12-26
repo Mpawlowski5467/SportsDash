@@ -409,15 +409,23 @@ async def upsert_stadium(
     return row
 
 
-async def matching_rules_since(session: AsyncSession, meta_key: str, version: int) -> datetime:
+async def matching_rules_since(
+    session: AsyncSession, meta_key: str, version: int
+) -> datetime | None:
     """When ``version`` of a matching rule first ran against this database.
 
-    Recorded in ``app_meta`` on the first call for a version, so a row
-    fetched before the returned time was matched under an older rule.
+    A row fetched before it was matched under an older rule.  ``None`` when
+    the version has not run here yet.
     """
     stored, _, since = (await get_meta(session, meta_key) or "").partition(" ")
-    if stored == str(version):
-        return datetime.fromisoformat(since)
+    return datetime.fromisoformat(since) if stored == str(version) else None
+
+
+async def start_matching_rules(session: AsyncSession, meta_key: str, version: int) -> datetime:
+    """:func:`matching_rules_since`, recorded as now on a version's first run."""
+    since = await matching_rules_since(session, meta_key, version)
+    if since is not None:
+        return since
     now = utcnow()
     await set_meta(session, meta_key, f"{version} {now.isoformat()}")
     return now
@@ -827,6 +835,16 @@ async def recent_finals_for_name(
     )
     result = await session.execute(stmt)
     return list(result.scalars().all())
+
+
+async def home_venue_tallies(session: AsyncSession, league_ids: list[str]) -> Sequence[Any]:
+    """``(league_id, home_name, venue, count)`` over the leagues' stored games."""
+    stmt = (
+        select(GameORM.league_id, GameORM.home_name, GameORM.venue, func.count())
+        .where(GameORM.league_id.in_(league_ids), GameORM.venue.is_not(None))
+        .group_by(GameORM.league_id, GameORM.home_name, GameORM.venue)
+    )
+    return (await session.execute(stmt)).all()
 
 
 def _top_of_tally(rows: Sequence[Any]) -> list[str]:

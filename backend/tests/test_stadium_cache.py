@@ -193,6 +193,65 @@ async def test_game_venue_coords_geocodes_pending_venue_when_redis_configured(
     assert stored == [(UNRESOLVED_VENUE, (12.0, 34.0))]
 
 
+async def test_game_venue_coords_leaves_out_what_the_home_club_places(
+    db: async_sessionmaker[AsyncSession],
+    patched_scope: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The map places a home club's own ground itself; another club's game
+    under the same ground name still has to be geocoded."""
+    monkeypatch.setattr(get_settings(), "redis_url", "redis://localhost:6379/0")
+    geocoded: list[str] = []
+
+    async def fake_geocode(venue: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float]:
+        geocoded.append(venue)
+        return (12.0, 34.0)
+
+    async def fake_has_entry(venue: str | None) -> bool:
+        return False
+
+    async def fake_set_coords(venue: str | None, coords: tuple[float, float] | None) -> None:
+        return None
+
+    monkeypatch.setattr(geocode, "geocode_venue", fake_geocode)
+    monkeypatch.setattr(venue_coords, "has_entry", fake_has_entry)
+    monkeypatch.setattr(venue_coords, "set_coords", fake_set_coords)
+    await _follow_whole(db, "mls")
+    async with db() as session:
+        await repository.start_matching_rules(
+            session, stadiums.MATCH_META_KEY, stadiums.MATCH_VERSION
+        )
+        await repository.upsert_stadium(
+            session, "espn:soccer:1", "Harbour City", venue="City Ground", lat=1.0, lon=2.0
+        )
+        for number in range(2):
+            session.add(_mls_home_game("Harbour City", number))
+        await session.commit()
+
+    await scheduler_stadium_cache.refresh_game_venue_coords()
+    assert geocoded == []
+
+    async with db() as session:
+        session.add(_mls_home_game("Somebody Else", 0))
+        await session.commit()
+    await scheduler_stadium_cache.refresh_game_venue_coords()
+    assert geocoded == ["Sponsor Arena"]
+
+
+def _mls_home_game(home: str, number: int) -> GameORM:
+    return GameORM(
+        id=f"espn:mls-{home}-{number}",
+        league_id="mls",
+        home_team_id=None,
+        away_team_id=None,
+        home_name=home,
+        away_name="Visitors",
+        start_time=utcnow() + timedelta(days=1 + number),
+        venue="Sponsor Arena",
+        phase="scheduled",
+    )
+
+
 # ---------------------------------------------------------------------------
 # refresh_competition_stadiums: one row per team, per id space
 # ---------------------------------------------------------------------------
