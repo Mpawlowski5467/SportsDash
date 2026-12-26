@@ -3,7 +3,8 @@
 //! On launch this spawns the bundled FastAPI backend on a fixed loopback
 //! port, waits until it is accepting connections, then reveals the main
 //! window — so the UI never paints against a backend that isn't listening
-//! yet. The backend process is killed when the app exits.
+//! yet. The backend process is killed when the app exits, and one that an
+//! earlier run left behind is stopped first (see `leftover.rs`).
 //!
 //! The backend is a PyInstaller *onedir* bundle (frozen exe + `_internal/`
 //! dependencies). Tauri's `externalBin` sidecar mechanism only ships single
@@ -22,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use tauri::{Manager, RunEvent};
 
+#[cfg(target_os = "macos")]
+mod leftover;
 #[cfg(target_os = "macos")]
 mod location;
 
@@ -81,6 +84,10 @@ pub fn run() {
                 )?;
             }
 
+            // A backend that outlived its app would answer in place of ours.
+            #[cfg(target_os = "macos")]
+            leftover::stop(BACKEND_PORT);
+
             // Spawn the bundled backend on the loopback port.
             let backend_path = backend_executable(app);
             let mut command = Command::new(&backend_path);
@@ -135,7 +142,9 @@ pub fn run() {
         .expect("error while building the SportsDash application")
         .run(|app_handle, event| {
             // Tear the backend down with the app so it never outlives the UI.
-            if let RunEvent::ExitRequested { .. } = event {
+            // Closing the window sends `ExitRequested`; quitting on macOS (⌘Q,
+            // the menu, the Dock, logging out) sends only `Exit`.
+            if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<Backend>() {
                     if let Some(mut child) = state.0.lock().unwrap().take() {
                         let _ = child.kill();

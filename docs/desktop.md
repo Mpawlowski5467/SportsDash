@@ -169,7 +169,10 @@ staging the current backend folder, so older local builds do not break upgrades.
 
 - **Port 8765** is fixed for the desktop build. If something else is using
   it, the backend won't bind; change it in both `.env.tauri` and
-  `BACKEND_PORT` in `lib.rs`.
+  `BACKEND_PORT` in `lib.rs`. A SportsDash backend whose app is gone is not
+  "something else": the shell stops it at launch
+  ([leftover.rs](../frontend/src-tauri/src/leftover.rs)), so an update never
+  runs on the old version's backend. Up to 1.6.0, quitting left one behind.
 - **Startup time**: the backend is a PyInstaller *onedir* bundle, so
   launches skip the old *onefile* self-extraction (~3–6s saved to first
   paint). The trade-off is a folder of files under `Contents/Resources/`
