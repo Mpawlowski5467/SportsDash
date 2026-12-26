@@ -528,6 +528,19 @@ describe("leadNote", () => {
     expect(leadNote(level, "baseball", followed)).toBe("A and B level · C level");
   });
 
+  it("says nothing before the table's first game", () => {
+    const before = [
+      row(1, "AIK", { draws: 0, points: 0 }),
+      row(2, "IF Brommapojkarna", { draws: 0, points: 0 }),
+      row(3, "Chelsea", { draws: 0, points: 0, team_id: "che" }),
+    ];
+    expect(leadNote(before, "soccer", followed)).toBeNull();
+    expect(leadNote([row(1, "A"), row(2, "B")], "football", nobody)).toBeNull();
+    // An all-drawn opening round is a tie worth naming.
+    const drawn = before.map((r) => ({ ...r, draws: 1, points: 1 }));
+    expect(leadNote(drawn, "soccer", nobody)).toBe("AIK and IF Brommapojkarna level on 1 point");
+  });
+
   it("leaves out what the payload cannot support", () => {
     // Ranked first on percentage with fewer games played: not "ahead by".
     const odd = [
