@@ -17,10 +17,9 @@ pin that every gate passed happily. A green suite is not a sighting.
 ```mermaid
 flowchart LR
     shipped["Shipped in 1.4.0<br/>motorsport · player follows<br/>watch links · highlights · metrics"]:::done
-    redrawn["On main, not yet released<br/>Box Score look · six of seven tabs<br/>base + team colour themes"]:::done
+    redrawn["Not yet released<br/>Box Score look · all seven tabs<br/>base + team colour themes"]:::done
 
     subgraph redesign["Finish the redesign"]
-        mapview["The Map in<br/>the Box Score look"]
         surfaces["Box score · team profile<br/>setup wizard · loaders"]
     end
 
@@ -43,8 +42,7 @@ flowchart LR
     end
 
     shipped --> redrawn
-    redrawn --> mapview
-    mapview --> surfaces
+    redrawn --> surfaces
     shipped --> race
     shipped --> roster
     race --> signing
@@ -103,9 +101,9 @@ for a live sighting.
   Seen running the same evening on live data — 13 followed teams in five
   leagues, three games in progress — on every tab in Light, and on Today
   in each base and with a team's colour.
-  Known gaps: the Map, the box score and leaderboard modals, the team
-  profile, the setup wizard, the loaders and the kiosk clock are not
-  redrawn. 24 component files still colour themselves through the legacy
+  Known gaps: the box score and leaderboard modals, the team profile, the
+  setup wizard, the loaders and the kiosk clock are not redrawn (the Map
+  followed on 2026-12-26). 21 component files still colour themselves through the legacy
   ramp in `index.css`, which points the old zinc utilities at the new
   tokens: they follow the theme and keep their old layout (see *In
   progress* below). It is on main and in no release; the version is still
@@ -563,21 +561,18 @@ for a live sighting.
 
 ## 🚧 In progress — the rest of the redesign
 
-The Box Score look (top of the list above) covers the shell and six of the
-seven tabs. What is left, in the order it is planned:
+The Box Score look (top of the list above) covers the shell and all seven
+tabs. What is left, in the order it is planned:
 
-- **The Map** — a MapLibre style of its own in the Box Score look, with a
-  dark counterpart, in place of the stock basemap, and the controls and
-  the two panels (`MapTeamPanel`, `MapVenueGamesPanel`) redrawn with it.
-  Which basemap is a decision to make before any of it is built, with the
-  options side by side. Clustering, the plane and fan animations, the
-  filters and the fly-in have to come through unchanged.
-  *Verify:* open the Map in Light, Dark, High contrast and with a team's
-  colour, and check that labels and pins read against both land and water
-  in each (4.5:1 for text). Then the behaviour, on real data: follow a
-  whole league so clustering engages and pan across it; in Stadiums mode
-  watch a plane leave for an away game; click a pin and see the fly-in
-  end on 3D buildings with the panel open.
+- ~~**The Map**~~ — ✅ built (2026-12-26): an atlas of its own that opens
+  into streets and 3D buildings, team-code pins, the controls above it and
+  one panel beside it. The rules are in
+  [docs/CONTRACTS.md](docs/CONTRACTS.md) under "Box Score: the Map". Checked
+  in a browser on a recorded evening, in every theme and at phone width.
+  Not checked: the desktop app's own web view, and a long day left running.
+  *Verify:* in the installed app, open the Map, follow a flight and leave it
+  on a stadium with a live game for ten minutes; the score must move with
+  the score line and the pin must not blink.
 - **The surfaces the mockups never drew** — the box score and tournament
   leaderboard modals, the team profile, the setup wizard, the loaders and
   the kiosk clock. They take the tokens and the shared pieces; changing
@@ -585,15 +580,15 @@ seven tabs. What is left, in the order it is planned:
   legacy ramp in `index.css` goes, and with it the old shared pieces
   nothing uses any more (`RosterView` is already imported nowhere).
   *Verify:* delete the ramp, and `grep -rE 'zinc-[0-9]' frontend/src`
-  finds nothing (24 component files today). Then open each surface in
+  finds nothing (21 component files today). Then open each surface in
   every theme, Team included, once with a dark team colour and once with
   a pale one: a box score on a game in progress, a golf and a race
   leaderboard, a team profile with its roster, the wizard from countries
   through review, the boot splash, the kiosk idle clock.
 - **The pictures of them** — the README shows nothing of the Map, the
   team profile or the setup wizard, because a screenshot of the old
-  layout beside the new one read as two apps; the trailer's Map scene is
-  the one place the old Map is still on show.
+  layout beside the new one read as two apps. The Map can go back in now;
+  the trailer's Map scene is the one place the old one is still on show.
   *Verify:* add the shots to `frontend/scripts/capture-screenshots.mjs`
   (the Map's two were in it for a few hours on 2026-10-11 and are in
   its history at `64eb382`),
@@ -935,20 +930,10 @@ Most are small; the ones that are not say so.
   confident fly-to. That trades an absent pin for a visibly uncertain one;
   it was not built because shipping only the backend half would have left
   the same confident pin on screen.
-- **Keyboard-reachable map pins** — MapLibre gives every marker
-  `role="button"` but never a `tabindex`, so the pins are now *named* but
-  still cannot be reached or activated by keyboard alone. Confirmed
-  unchanged in the browser on 2026-08-19: every rendered marker reported
-  `role="button"` and `tabindex: null`. A blanket
-  `tabindex="0"` is the wrong fix: a "follow all" user would meet 700+ tab
-  stops. It wants a design decision — a roving tabindex over the visible
-  set, or a parallel list view of the plotted teams and venues.
-  *Verify:* Tab from the map's filter bar and reach every visible pin (and
-  only the visible ones) in a sensible order, activate one with Enter and
-  Space, and land focus inside the side panel it opens with Escape
-  returning it to the pin. Count the tab stops with every league followed —
-  if that number scales with the pin count, the roving tabindex is not
-  actually roving.
+- ~~**Keyboard-reachable map pins**~~ — ✅ done with the Map's redesign
+  (2026-12-26): every pin is a real button, and the list beside the map
+  holds the same places. Pins become counts when there are many, so 153
+  stadiums open as nine tab stops.
 - **A golfer in the Calendar filter that shows their tournaments** — the
   richer alternative to the exclusion that shipped: rather than removing a
   followed golfer from the team filter, selecting one would narrow the grid

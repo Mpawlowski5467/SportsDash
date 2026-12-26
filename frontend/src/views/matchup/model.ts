@@ -1471,7 +1471,7 @@ export { hasCatalog };
  * offer, in the order the games come, a handful at most.
  */
 export function catalogLeagues(
-  games: readonly Game[],
+  games: readonly Pick<Game, "league_id">[],
   leagues: readonly League[],
   max: number = CATALOG_LEAGUES,
 ): string[] {

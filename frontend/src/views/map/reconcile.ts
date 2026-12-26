@@ -3,8 +3,8 @@
  * so it is unit-testable without MapLibre or a DOM.
  *
  * The map keeps its DOM markers alive across polls on purpose: recreating one
- * is what tears down clustering and restarts the today-pulse / orbit
- * animations. But marker ids are deliberately content-INDEPENDENT (a venue key
+ * is what tears down clustering and drops the keyboard's place on
+ * the map. But marker ids are deliberately content-INDEPENDENT (a venue key
  * IS its rounded coordinates, a team's id is its id), so "same id" says nothing
  * about whether the payload behind the pin moved. Refreshing a kept marker is
  * therefore signature-driven, and that decision lives here.
@@ -26,8 +26,8 @@ export interface MarkerSignature {
   sig: string;
   /**
    * The subset `makeElement` draws. Only a change here rebuilds the badge DOM,
-   * so a score change refreshes the tooltip/panel data without restarting the
-   * today-pulse animation.
+   * so a score change refreshes the tooltip/panel data without touching
+   * the pin itself.
    */
   elementSig: string;
 }

@@ -1,250 +1,230 @@
 /**
- * Imperative DOM element factories for the map's markers, tooltips,
- * clusters, planes, and fans — extracted from MapView.tsx. MapLibre DOM
+ * Imperative DOM element factories for what stands on the map: the pins and
+ * their callouts, the count, the hover labels, planes and fans. MapLibre DOM
  * markers take a plain element, so these are document.createElement
- * builders, not React components.
+ * builders, not React components. Their looks are in map.css, on the theme's
+ * tokens, so a change of theme repaints them without rebuilding one.
  */
 import { PLANE_SVG, fanSvg } from "./figures";
-export { PLANE_SVG } from "./figures";
 
+import { teamFill } from "../../components/bs/TeamBlock";
+import { formatDateTime, formatShortDate } from "../../lib/time";
 import type { MapTeam } from "../../types";
-import type { MapVenueGroup } from "../../components/MapVenueGamesPanel";
-import { formatShortDate } from "../../lib/time";
+import {
+  leadGame,
+  matchup,
+  plural,
+  venueParts,
+  type MapMode,
+  type PinFace,
+  type PinNote,
+} from "./model";
+import type { Size } from "./place";
+import { DEFAULT_COLOR, type MapVenueGroup } from "./travel";
 
-export type MapMode = "games" | "stadiums";
-
-/**
- * Marker badge diameter in px — the same for EVERY team plot (a followed
- * team or a whole-competition team) so all stadium chips read as one size.
- * Competition teams still stand out less than the user's own via a muted
- * opacity and a thin neutral ring (see `createMarkerElement`), not size.
- */
-export const MARKER_SIZE = 32;
-
-/** Fallback marker color for teams with no brand color. */
-export const DEFAULT_COLOR = "#f59e0b"; // amber-500, matches the SportsDash accent
-
-/** Neutral ring color for competition markers (zinc-400). */
-export const COMPETITION_RING = "#a1a1aa";
-
-/**
- * Build the team-marker DOM element: a rounded badge showing the team logo
- * with a colored ring and a subtle shadow. When `logo_url` is null — or the
- * image 404s / errors at runtime — we fall back to a solid colored pin so
- * every stadium still shows a marker. `source` drives the styling so the
- * user's own teams stand out among a competition's full field.
- */
-export function createMarkerElement(
-  team: MapTeam,
-  highlightToday: boolean,
-  inTransit = false,
-): HTMLDivElement {
-  const isCompetition = team.source === "competition";
-  const ring = isCompetition ? COMPETITION_RING : team.color ?? DEFAULT_COLOR;
-  const pinFill = team.color ?? DEFAULT_COLOR;
-  const size = MARKER_SIZE;
-  const el = document.createElement("div");
-  el.className = highlightToday ? "sd-map-marker sd-map-marker-today" : "sd-map-marker";
-  el.style.cssText =
-    `width:${size}px;height:${size}px;border-radius:9999px;` +
-    `box-sizing:border-box;` +
-    `border:${isCompetition ? "1.5px" : "2px"} solid ${ring};` +
-    `box-shadow:0 1px 4px rgba(0,0,0,0.45);cursor:pointer;` +
-    `opacity:${isCompetition ? "0.78" : "1"};` +
-    `display:flex;align-items:center;justify-content:center;overflow:hidden;` +
-    `background:#f4f4f5;`;
-
-  const showPin = () => {
-    el.innerHTML = "";
-    el.style.background = pinFill;
-  };
-
-  if (team.logo_url) {
-    const img = document.createElement("img");
-    img.src = team.logo_url;
-    img.alt = team.name;
-    img.style.cssText =
-      "width:100%;height:100%;object-fit:contain;display:block;padding:3px;box-sizing:border-box;";
-    img.addEventListener("error", showPin, { once: true });
-    el.appendChild(img);
-  } else {
-    showPin();
-  }
-
-  if (!inTransit) return el;
-  // Wrap so a corner plane badge can sit OUTSIDE the circle (which clips its own
-  // overflow) — marks a team currently flying to an away game.
-  const wrap = document.createElement("div");
-  wrap.style.cssText = "position:relative;line-height:0;";
-  wrap.appendChild(el);
-  const badge = document.createElement("div");
-  // Same airliner as the map planes, shrunk to badge size (static markup).
-  badge.innerHTML = PLANE_SVG.replace('width="30" height="35"', 'width="16" height="19"');
-  badge.title = "Traveling to an away game";
-  badge.style.cssText =
-    `color:${pinFill};` +
-    "position:absolute;top:-7px;right:-7px;line-height:0;" +
-    "filter:drop-shadow(0 0 2px rgba(0,0,0,0.75));" +
-    "pointer-events:none;";
-  wrap.appendChild(badge);
-  return wrap;
-}
-
-/** Hover label content for a team marker (name, venue, next match / league). */
-export function createTooltipElement(team: MapTeam): HTMLDivElement {
-  const root = document.createElement("div");
-
-  const name = document.createElement("div");
-  name.textContent = team.name;
-  name.style.cssText = "font-weight:600;color:var(--color-zinc-100);";
-  root.appendChild(name);
-
-  if (team.venue) {
-    const venue = document.createElement("div");
-    venue.textContent = team.venue;
-    venue.style.cssText = "margin-top:1px;font-size:12px;color:var(--color-zinc-300);";
-    root.appendChild(venue);
-  }
-
-  const thirdLine = team.next_opponent
-    ? `Next: vs ${team.next_opponent}` +
-      (team.next_match_time ? ` · ${formatShortDate(team.next_match_time)}` : "")
-    : team.league_name ?? "";
-  if (thirdLine) {
-    const third = document.createElement("div");
-    third.textContent = thirdLine;
-    third.style.cssText = "margin-top:2px;font-size:11px;color:var(--color-zinc-400);";
-    root.appendChild(third);
-  }
-
-  return root;
-}
-
-/**
- * Build a game-venue marker: a rounded-square badge showing how many games
- * are scheduled there in the window. Amber when a followed team is involved,
- * neutral zinc for a whole-competition venue — visually distinct from the
- * round team-logo chips of "Stadiums" mode.
- */
-export function createVenueMarkerElement(
-  group: MapVenueGroup,
-  highlightToday: boolean,
-): HTMLDivElement {
-  const accent = group.source === "followed" ? DEFAULT_COLOR : COMPETITION_RING;
-  const el = document.createElement("div");
-  el.className = highlightToday
-    ? "sd-map-marker sd-map-venue sd-map-marker-today"
-    : "sd-map-marker sd-map-venue";
-  el.style.cssText =
-    "min-width:24px;height:24px;padding:0 6px;border-radius:7px;box-sizing:border-box;" +
-    `border:2px solid ${accent};background:#18181b;color:#fafafa;` +
-    "box-shadow:0 1px 4px rgba(0,0,0,0.45);cursor:pointer;" +
-    "display:flex;align-items:center;justify-content:center;" +
-    "font-family:inherit;font-size:12px;font-weight:600;line-height:1;";
-  el.textContent = String(group.games.length);
+function make<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (text !== undefined) el.textContent = text;
   return el;
 }
 
-/** Hover label for a venue marker (venue, game count, next matchup). */
-export function createVenueTooltipElement(group: MapVenueGroup): HTMLDivElement {
-  const root = document.createElement("div");
+// ── Pins ────────────────────────────────────────────────────────────────
 
-  const name = document.createElement("div");
-  name.textContent = group.venue ?? "Venue";
-  name.style.cssText = "font-weight:600;color:var(--color-zinc-100);";
-  root.appendChild(name);
+/** The stem a pin stands on, in rem: it keeps the city's name readable. */
+export const STEM = 0.7;
 
-  const count = document.createElement("div");
-  count.textContent = `${group.games.length} upcoming ${
-    group.games.length === 1 ? "game" : "games"
-  }`;
-  count.style.cssText = "margin-top:1px;font-size:12px;color:var(--color-zinc-300);";
-  root.appendChild(count);
-
-  const next = group.games[0];
-  if (next) {
-    const line = document.createElement("div");
-    line.textContent =
-      `${next.away.name} v ${next.home.name} · ${formatShortDate(next.start_time)}`;
-    line.style.cssText = "margin-top:2px;font-size:11px;color:var(--color-zinc-400);";
-    root.appendChild(line);
-  }
-
-  return root;
+interface PinBox {
+  /** rem, frame included. */
+  width: number;
+  block: number;
+  tag: number;
 }
 
-/** Compact count label for a cluster badge (e.g. 1298 -> "1.3k"). */
+/**
+ * A pin's size in rem. The layout has to know it before anything is drawn,
+ * so it is decided here and handed to the stylesheet, not the other way
+ * round. A pin grows for a clock time that would not fit, and is a size
+ * smaller on a phone's map.
+ */
+function pinBox(face: PinFace, compact: boolean): PinBox {
+  const text = face.tag?.text.length ?? 0;
+  const tag = face.tag === null ? 0 : compact ? 0.9375 : 1.0625;
+  if (face.quiet) return { width: compact ? 2.125 : 2.375, block: compact ? 1.25 : 1.375, tag };
+  const block = compact ? 1.5 : 1.875;
+  if (compact) return { width: text > 7 ? 3.25 : text > 5 ? 2.875 : 2.375, block, tag };
+  return { width: text > 7 ? 3.5 : 2.875, block, tag };
+}
+
+const RULE = 2;
+
+/** The pin's size in px, its 2px rules included, without the stem. */
+export function pinSize(face: PinFace, compact: boolean, rem: number): Size {
+  const box = pinBox(face, compact);
+  const rules = RULE * (box.tag > 0 ? 3 : 2);
+  return { w: box.width * rem, h: (box.block + box.tag) * rem + rules };
+}
+
+/** The Box Score team block, as `TeamBlock` draws it, from plain DOM. */
+function teamBlock(code: string, color: string | null, className = ""): HTMLElement {
+  const el = make("span", `bs-team ${className}`.trim(), code);
+  if (code.length > 3) el.classList.add("bs-team--tight");
+  const fill = teamFill(color);
+  const strict = teamFill(color, 7);
+  if (fill !== null && strict !== null) {
+    el.style.setProperty("--bs-team-fill", fill.fill);
+    el.style.setProperty("--bs-team-on", fill.on);
+    el.style.setProperty("--bs-team-fill-aaa", strict.fill);
+    el.style.setProperty("--bs-team-on-aaa", strict.on);
+  }
+  return el;
+}
+
+/** A plane seen from above, nose to the top, in the icons' 2px stroke. */
+const PLANE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<path d="M12 3v18M12 9l-9 6M12 9l9 6M12 18l-4 3M12 18l4 3"/></svg>';
+
+/** A pin: the home side's block over the strip that says when they play. */
+export function createPinElement(face: PinFace, compact: boolean): HTMLElement {
+  const box = pinBox(face, compact);
+  const el = make("span", "sd-pin" + (face.quiet ? " is-quiet" : ""));
+  el.style.width = `${box.width}rem`;
+  const block = teamBlock(face.code, face.color, "sd-pin__block");
+  block.style.height = `${box.block}rem`;
+  el.appendChild(block);
+  if (face.tag !== null) {
+    const tag = make("span", `sd-pin__tag is-${face.tag.kind}`, face.tag.text);
+    tag.style.height = `${box.tag}rem`;
+    el.appendChild(tag);
+  }
+  if (face.away) {
+    const badge = make("span", "sd-pin__plane");
+    badge.innerHTML = PLANE_ICON;
+    el.appendChild(badge);
+  }
+  return el;
+}
+
+/** Compact count label for a count (e.g. 1298 -> "1.3k"). */
 export function abbreviateCount(count: number): string {
   return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 }
 
-/**
- * Build a cluster badge: a round dark chip showing how many pins it collapses.
- * It wears an amber ring when any of the user's own (followed) teams are inside
- * so their region stays findable even when zoomed out; otherwise a neutral
- * zinc ring. Size grows a little with the count so dense regions read heavier.
- */
-export function createClusterElement(
-  count: number,
-  hasFollowed: boolean,
-): HTMLDivElement {
-  const ring = hasFollowed ? DEFAULT_COLOR : COMPETITION_RING;
-  const size = count >= 100 ? 46 : count >= 25 ? 40 : 34;
-  const el = document.createElement("div");
-  el.className = "sd-map-marker sd-map-cluster";
-  el.style.cssText =
-    `width:${size}px;height:${size}px;border-radius:9999px;box-sizing:border-box;` +
-    `border:2px solid ${ring};background:#18181b;color:#fafafa;` +
-    `box-shadow:0 0 0 4px ${hasFollowed ? "rgba(245,158,11,0.15)" : "rgba(161,161,170,0.15)"},` +
-    `0 1px 6px rgba(0,0,0,0.5);cursor:pointer;` +
-    `display:flex;align-items:center;justify-content:center;` +
-    `font-family:inherit;font-weight:700;line-height:1;` +
-    `font-size:${count >= 100 ? "13px" : "12px"};`;
-  el.textContent = abbreviateCount(count);
+const COUNT = 2.5;
+
+export function countSize(rem: number): Size {
+  return { w: COUNT * rem, h: COUNT * rem };
+}
+
+/** Several venues as one number, with the followed square when yours are in it. */
+export function createCountElement(count: number, hasFollowed: boolean): HTMLElement {
+  const el = make("span", "sd-count", abbreviateCount(count));
+  if (count >= 1000) el.classList.add("is-long");
+  if (hasFollowed) el.appendChild(make("span", "bs-mark sd-count__mark"));
   return el;
 }
 
-/** Hover label for a cluster badge (count + zoom-in hint). */
-export function createClusterTooltipElement(
-  count: number,
-  hasFollowed: boolean,
-  mode: MapMode,
-): HTMLDivElement {
-  const root = document.createElement("div");
-  const noun = mode === "games" ? "venues" : "stadiums";
+/** The callout beside a pin: the score, or a name. */
+export function createNoteElement(note: PinNote, selected: boolean): HTMLElement {
+  const el = make(
+    "div",
+    `sd-note sd-note--${note.kind}` + (selected ? " is-selected" : ""),
+  );
+  el.appendChild(make("span", "sd-note__head", note.head));
+  if (note.sub !== "") el.appendChild(make("span", "sd-note__sub", note.sub));
+  return el;
+}
 
-  const title = document.createElement("div");
-  title.textContent = `${count} ${count === 1 ? noun.slice(0, -1) : noun}`;
-  title.style.cssText = "font-weight:600;color:var(--color-zinc-100);";
-  root.appendChild(title);
+/** A team's home while it is away: its block in a dashed frame. */
+export function createAwayElement(code: string, color: string | null): HTMLElement {
+  const el = make("span", "sd-away");
+  el.appendChild(teamBlock(code, color));
+  return el;
+}
 
-  if (hasFollowed) {
-    const followed = document.createElement("div");
-    followed.textContent = "Includes teams you follow";
-    followed.style.cssText =
-      "margin-top:1px;font-size:11px;color:var(--color-amber-400);";
-    root.appendChild(followed);
+// ── Hover labels ────────────────────────────────────────────────────────
+
+function tip(title: string, ...lines: (string | null)[]): HTMLElement {
+  const root = make("div", "sd-tip");
+  root.appendChild(make("div", "sd-tip__title", title));
+  for (const line of lines) {
+    if (line !== null && line !== "") root.appendChild(make("div", "sd-tip__line", line));
   }
-
-  const hint = document.createElement("div");
-  hint.textContent = "Click to zoom in";
-  hint.style.cssText = "margin-top:2px;font-size:11px;color:var(--color-zinc-400);";
-  root.appendChild(hint);
-
   return root;
 }
 
-/** A plane marker element (div + rotatable inner SVG glyph). */
-export function createPlaneElement(color = DEFAULT_COLOR): { el: HTMLDivElement; glyph: HTMLElement } {
-  const el = document.createElement("div");
-  el.className = "sd-map-plane";
-  el.style.color = color;
+/** Hover label for a stadium (venue, club, next match or league). */
+export function createTooltipElement(team: MapTeam): HTMLElement {
+  const next =
+    team.next_opponent === null
+      ? team.league_name
+      : `Next: vs ${team.next_opponent}` +
+        (team.next_match_time ? ` · ${formatShortDate(team.next_match_time)}` : "");
+  return team.venue === null
+    ? tip(team.name, next)
+    : tip(venueParts(team.venue).title, team.name, next);
+}
+
+/** Hover label for a venue (name, its next game, how many more). */
+export function createVenueTooltipElement(group: MapVenueGroup): HTMLElement {
+  const game = leadGame(group.games);
+  const more = group.games.length - 1;
+  return tip(
+    venueParts(group.venue).title,
+    game === undefined ? null : `${matchup(game)}, ${formatDateTime(game.start_time)}`,
+    more > 0 ? `and ${plural(more, "more game")}` : null,
+  );
+}
+
+/** Hover label for a count (how many, and what a click does). */
+export function createCountTooltipElement(
+  count: number,
+  hasFollowed: boolean,
+  mode: MapMode,
+): HTMLElement {
+  return tip(
+    plural(count, mode === "games" ? "venue" : "stadium"),
+    hasFollowed ? "Includes teams you follow" : null,
+    "Click to zoom in",
+  );
+}
+
+export function createAwayTooltipElement(team: string, venue: string): HTMLElement {
+  return tip(team, `Away at ${venue}`);
+}
+
+// ── Planes ──────────────────────────────────────────────────────────────
+
+/**
+ * Pure decoration, and unclickable — but MapLibre files every marker it
+ * adopts as a role="button", so hide it or a screen reader meets one
+ * nameless button per plane in flight.
+ */
+function decorate(el: HTMLElement): void {
   el.style.pointerEvents = "none";
-  // Pure decoration, and unclickable — but MapLibre files every marker it
-  // adopts as a role="button", so hide it or a screen reader meets one
-  // nameless button per plane in flight.
   el.setAttribute("aria-hidden", "true");
   el.setAttribute("role", "presentation");
+}
+
+/** The plane on a travel route: the printed icon in a square, turned to its heading. */
+export function createRoutePlaneElement(): { el: HTMLDivElement; glyph: HTMLElement } {
+  const el = make("div", "sd-route-plane");
+  decorate(el);
+  el.innerHTML = PLANE_ICON;
+  return { el, glyph: el.firstElementChild as HTMLElement };
+}
+
+/** The airliner of the flight show, drawn to be seen close up. */
+export function createPlaneElement(color = DEFAULT_COLOR): { el: HTMLDivElement; glyph: HTMLElement } {
+  const el = make("div", "sd-map-plane");
+  el.style.color = color;
+  decorate(el);
   el.innerHTML = PLANE_SVG;
   return { el, glyph: el.firstElementChild as HTMLElement };
 }
