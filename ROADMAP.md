@@ -568,11 +568,11 @@ tabs. What is left, in the order it is planned:
   into streets and 3D buildings, team-code pins, the controls above it and
   one panel beside it. The rules are in
   [docs/CONTRACTS.md](docs/CONTRACTS.md) under "Box Score: the Map". Checked
-  in a browser on a recorded evening, in every theme and at phone width.
-  Not checked: the desktop app's own web view, and a long day left running.
-  *Verify:* in the installed app, open the Map, follow a flight and leave it
-  on a stadium with a live game for ten minutes; the score must move with
-  the score line and the pin must not blink.
+  in a browser on a recorded evening, in every theme and at phone width, and
+  in the Mac app's own web view on live data (2026-12-26): twenty whole
+  leagues, a flight, the tour, and ten minutes on a live game, whose score
+  moved with the score line and whose pin was never redrawn. Not checked: a
+  long day left running, and touch on a real phone.
 - **The surfaces the mockups never drew** — the box score and tournament
   leaderboard modals, the team profile, the setup wizard, the loaders and
   the kiosk clock. They take the tokens and the shared pieces; changing

@@ -19,6 +19,14 @@ describe("shareFrames", () => {
   it("leaves pins alone that only touch", () => {
     expect(ids([spot("a", 100, 100), spot("b", 142, 100)])).toHaveLength(2);
   });
+  it("never leaves the tag of the pin behind covered", () => {
+    // The tag is the bottom 19px of a 53px pin, and its rule the last 2.
+    const kc = { w: 46, h: 53 };
+    const behind = (y: number) => ids([spot("kc", 100, 100, kc), spot("dal", 86, y, kc)]);
+    expect(behind(139)).toEqual([{ of: "dal+kc", collapsed: false }]);
+    expect(behind(146)).toHaveLength(1);
+    expect(behind(149)).toHaveLength(2);
+  });
   it("sets two that hide one another side by side, west to east", () => {
     expect(ids([spot("lad", 110, 100), spot("lar", 100, 104)])).toEqual([
       { of: "lar+lad", collapsed: false },

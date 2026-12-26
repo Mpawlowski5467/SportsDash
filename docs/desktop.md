@@ -174,6 +174,15 @@ staging the current backend folder, so older local builds do not break upgrades.
   launches skip the old *onefile* self-extraction (~3–6s saved to first
   paint). The trade-off is a folder of files under `Contents/Resources/`
   instead of a single binary in the app bundle.
+- **Location**: the Map's "Near me" asks macOS through a command in the shell
+  ([location.rs](../frontend/src-tauri/src/location.rs)), because the web view
+  Tauri uses cannot. macOS asks once, with the words in `Info.plist`, and the
+  hardened runtime needs `Entitlements.plist` to allow it. The answer goes to
+  the page and nowhere else. To change it later: System Settings → Privacy &
+  Security → Location Services.
+- **Keyboard**: in a Mac web view plain Tab skips buttons unless "Keyboard
+  navigation" is on in System Settings → Keyboard. Option+Tab always reaches
+  them, the Map's pins included.
 - **Notifications (ntfy) are off by default** in the desktop build
   (`SPORTSDASH_NOTIFICATIONS_ENABLED=false`); the self-hosted ntfy server
   isn't part of the bundle.

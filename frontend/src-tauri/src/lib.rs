@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 use tauri::{Manager, RunEvent};
 
+#[cfg(target_os = "macos")]
+mod location;
+
 /// Loopback port the bundled backend listens on. Kept in sync with
 /// `VITE_API_BASE` in `frontend/.env.tauri` and the backend's default.
 const BACKEND_PORT: u16 = 8765;
@@ -65,7 +68,10 @@ fn backend_executable(app: &tauri::App) -> PathBuf {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![location::current_place]);
+    builder
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

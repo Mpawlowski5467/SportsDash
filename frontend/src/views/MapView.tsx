@@ -25,6 +25,7 @@ import {
 import { useTheme } from "../components/ThemeProvider";
 import { useMap, useSchedule, useTeams, useToday } from "../hooks";
 import { hasCoords, haversineKm } from "../lib/geo";
+import { whereAmI, type Place } from "../lib/location";
 import { localDayOffset, localKeyFromDate } from "../lib/time";
 import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
 import type { Game, GameSide, MapTeam } from "../types";
@@ -1139,7 +1140,7 @@ export default function MapView() {
   // while it is on screen.
   useTopmostEsc(closePanel, selected !== null && active);
 
-  // "Near me": the closest place to the browser's location.
+  // "Near me": the closest place to where the reader is.
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -1147,7 +1148,7 @@ export default function MapView() {
       mountedRef.current = false;
     };
   }, []);
-  const goNear = ({ latitude, longitude }: GeolocationCoordinates): void => {
+  const goNear = ({ latitude, longitude }: Place): void => {
     const map = mapRef.current;
     if (map === null) return;
     const places: { lat: number; lon: number; selection: Selection }[] =
@@ -1169,23 +1170,18 @@ export default function MapView() {
   const goNearRef = useRef(goNear);
   goNearRef.current = goNear;
   const onNearMe = (): void => {
-    if (!navigator.geolocation) {
-      setGeoState("denied");
-      return;
-    }
     setGeoState("locating");
-    // Geolocation cannot be cancelled: its answer may come after unmount,
+    // The question cannot be taken back: its answer may come after unmount,
     // and long after the pins it was asked about have changed.
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    whereAmI().then(
+      (place) => {
         if (!mountedRef.current) return;
         setGeoState("idle");
-        goNearRef.current(position.coords);
+        goNearRef.current(place);
       },
       () => {
         if (mountedRef.current) setGeoState("denied");
       },
-      { timeout: 8000 },
     );
   };
 

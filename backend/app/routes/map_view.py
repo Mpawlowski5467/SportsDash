@@ -355,10 +355,12 @@ async def _competition_teams(
     ``pending`` flag tells the route to kick a background pre-resolve so
     they fill in on a later poll, rather than geocoding the field inline.
     The cache is only ever read here; the sweep is its one writer.
-    Whenever a league has fixtures at a known host-country stadium (a World
-    Cup-style tournament in progress), each nation pins at its next-match
-    host venue instead of its home ground; off-season, with no such
-    fixtures, the field falls back to home stadiums.
+    Whenever a national-team competition has fixtures at a known
+    host-country stadium (a World Cup-style tournament), each nation pins at
+    its next-match host venue instead of its home ground; with no such
+    fixtures, the field falls back to home stadiums.  Clubs always pin at
+    home: the 2026 hosts are NFL and MLS grounds, so a club's next away game
+    is often at one, and it does not live there.
 
     Per-league failures are isolated (an unreachable catalog can't break
     the followed-team map); a competition team whose
@@ -385,8 +387,10 @@ async def _competition_teams(
         # Where each nation plays next — a host-country stadium for a World
         # Cup-style tournament.  Resolved from the league's synced fixtures so
         # the pin sits where the team actually plays, not at its home ground.
-        next_by_team = _next_match_by_team(
-            await repository.list_league_games(session, league_row.id)
+        next_by_team = (
+            _next_match_by_team(await repository.list_league_games(session, league_row.id))
+            if catalog_league.national
+            else {}
         )
         # Standings group per team (e.g. "Group A") so the map can filter the
         # field by group; absent until standings are fetched.
@@ -406,9 +410,9 @@ async def _competition_teams(
 
             group = group_by_team.get(catalog_team.name.strip().casefold())
 
-            # 1. Next-match host venue (host-country tournaments).  Only when
-            #    the upcoming fixture is at a known host stadium, so ordinary
-            #    competitions fall through to home-ground resolution below.
+            # 1. Next-match host venue (host-country tournaments).  Only for a
+            #    nation whose fixture is at a known host stadium; everyone else
+            #    falls through to home-ground resolution below.
             next_match = next_by_team.get(catalog_team.name.strip().casefold())
             host = wc_venues.resolve(next_match.venue) if next_match else None
             if host is not None:
