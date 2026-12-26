@@ -2567,7 +2567,11 @@ Two real gaps fixed (both general, not hardcoded):
   home: GameSideOut, away: GameSideOut, start_time (UTC), phase, period_label,
   group?, followed: bool, source ("followed"|"competition")`.
 - Games selected: phase in {scheduled, in_progress}, `start_time` in
-  `[now, now + days]`, for leagues that are `follow_all` OR have a followed
+  `[now, now + days]` — an in-progress game whenever it started, and since
+  2026-12-26 a scheduled one up to eight hours past its start, which is how
+  long `games_needing_live_poll` asks about it. Until then a game left the
+  map at its start time and came back once the feed called it live — for
+  leagues that are `follow_all` OR have a followed
   team. Each resolved to venue coordinates, priority:
   1. `wc_venues.resolve(game.venue)` (host tournaments — covers the WC);
   2. a followed home team's `venue_lat/lon` (home games);

@@ -44,6 +44,11 @@ from app.timeutil import ensure_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
+# How long after its start a game that is not over is still asked about.  A
+# scheduled game past its start is a late kickoff until then, and only
+# afterwards a fixture its feed has forgotten.
+_OVERDUE_LIMIT = timedelta(hours=8)
+
 _SCHEDULED_PHASE = domain.GamePhase.SCHEDULED.value
 _FINAL_PHASE = domain.GamePhase.FINAL.value
 _IN_PROGRESS_PHASE = domain.GamePhase.IN_PROGRESS.value
@@ -750,6 +755,10 @@ async def upcoming_games_for_leagues(
     Drives the map's "upcoming games" mode: every *in-progress* game
     (whenever it kicked off — a live game must show even though it started
     before ``start``) plus *scheduled* games starting within the window.
+    A scheduled game whose start has just passed belongs too: the feed says
+    "live" a minute or more after kickoff, later still after a delay, and the
+    game would leave the map for that long.  It stays for as long as
+    :func:`games_needing_live_poll` keeps asking about it.
     Finals / postponed / canceled are excluded.  Drawn from the leagues the
     user follows in whole or in part.  Empty ``league_ids`` short-circuits to
     ``[]`` (an empty ``IN ()`` is a SQL error on some backends).  Ordered
@@ -765,7 +774,7 @@ async def upcoming_games_for_leagues(
             GameORM.start_time < end_utc,
             or_(
                 GameORM.phase == _IN_PROGRESS_PHASE,
-                GameORM.start_time >= start_utc,
+                GameORM.start_time >= start_utc - _OVERDUE_LIMIT,
             ),
         )
         .order_by(GameORM.start_time.asc(), GameORM.id.asc())
@@ -978,7 +987,7 @@ async def games_needing_live_poll(
     session: AsyncSession,
     now_utc: datetime,
     lead: timedelta,
-    max_age: timedelta = timedelta(hours=8),
+    max_age: timedelta = _OVERDUE_LIMIT,
 ) -> list[GameORM]:
     """Rows worth polling fast: live games plus imminent scheduled ones.
 
