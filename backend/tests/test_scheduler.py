@@ -1141,7 +1141,9 @@ async def test_refresh_locations_stores_provider_coords_and_geocodes_the_rest(
 
     geocoded: list[str] = []
 
-    async def fake_geocode(query: str) -> tuple[float, float] | None:
+    async def fake_geocode(
+        query: str, *, countries: tuple[str, ...] = ()
+    ) -> tuple[float, float] | None:
         geocoded.append(query)
         return (51.4816, -3.1791)
 
@@ -1151,7 +1153,9 @@ async def test_refresh_locations_stores_provider_coords_and_geocodes_the_rest(
     # team name) between provider coords and geocode.  These teams are
     # fictional, so stub it out to keep the test offline and assert the
     # provider-coords / geocode fallbacks still behave.
-    async def no_enrichment(team_name: str, *, sport: str | None = None):
+    async def no_enrichment(
+        team_name: str, *, sport: str | None = None, country: str | None = None
+    ):
         return None
 
     monkeypatch.setattr(jobs.stadiums, "lookup_stadium", no_enrichment)
@@ -1190,7 +1194,9 @@ async def test_refresh_locations_skips_already_resolved_teams(
         await repository.set_team_location(session, TEAM_ID, "Northshore Park", 53.4084, -2.9916)
         await session.commit()
 
-    async def fail_geocode(query: str) -> tuple[float, float] | None:
+    async def fail_geocode(
+        query: str, *, countries: tuple[str, ...] = ()
+    ) -> tuple[float, float] | None:
         raise AssertionError("geocode must not be called for a resolved team")
 
     monkeypatch.setattr(jobs.geocode, "geocode", fail_geocode)
@@ -1233,7 +1239,7 @@ async def test_refresh_locations_enrichment_rescues_offseason_soccer_club(
     # Provider has no venue (fake_provider.locations left empty → None), and
     # the enrichment supplies the stadium WITH coordinates (TheSportsDB's DMS
     # map reference), so no geocode is needed.
-    async def enrich(team_name: str, *, sport: str | None = None):
+    async def enrich(team_name: str, *, sport: str | None = None, country: str | None = None):
         assert sport == "soccer"
         return domain.TeamLocation(
             venue="Emirates Stadium, Holloway, London",
@@ -1245,7 +1251,9 @@ async def test_refresh_locations_enrichment_rescues_offseason_soccer_club(
 
     monkeypatch.setattr(jobs.stadiums, "lookup_stadium", enrich)
 
-    async def fail_geocode(query: str) -> tuple[float, float] | None:
+    async def fail_geocode(
+        query: str, *, countries: tuple[str, ...] = ()
+    ) -> tuple[float, float] | None:
         raise AssertionError("enrichment already had coords — no geocode expected")
 
     monkeypatch.setattr(jobs.geocode, "geocode", fail_geocode)
@@ -1946,7 +1954,9 @@ def _stub_about_sources(
     """Stub both "About" upstreams; returns recorded call names per source."""
     calls: dict[str, list[str]] = {"tsdb": [], "wiki": []}
 
-    async def fake_lookup_team_info(name: str, *, sport: str | None = None):
+    async def fake_lookup_team_info(
+        name: str, *, sport: str | None = None, country: str | None = None
+    ):
         calls["tsdb"].append(name)
         return tsdb_info
 

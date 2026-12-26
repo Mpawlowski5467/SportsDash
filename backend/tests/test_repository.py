@@ -2774,7 +2774,7 @@ async def test_set_team_location_unknown_team_is_noop(seeded: AsyncSession) -> N
     assert await repository.list_teams_with_location(seeded) == []
 
 
-async def test_most_common_home_venue_picks_the_frequent_one(
+async def test_most_common_home_venues_picks_the_frequent_one(
     seeded: AsyncSession,
 ) -> None:
     """The team's most-frequent home-game venue wins; away games don't count."""
@@ -2813,17 +2813,37 @@ async def test_most_common_home_venue_picks_the_frequent_one(
     )
     await seeded.flush()
 
-    venue = await repository.most_common_home_venue(seeded, TEAM_COMETS)
-    assert venue == "Ashport Fieldhouse"
+    venues = await repository.most_common_home_venues(seeded, TEAM_COMETS)
+    assert venues == ["Ashport Fieldhouse"]
 
 
-async def test_most_common_home_venue_none_without_home_games(
+async def test_most_common_home_venues_are_all_of_them_on_a_tie(seeded: AsyncSession) -> None:
+    """A club between two grounds: the alphabet does not say which is right."""
+    await repository.upsert_games(
+        seeded,
+        [
+            make_game(
+                f"mock:tie-{day}",
+                start_time=utcnow() + timedelta(days=day),
+                home_team_id=TEAM_COMETS,
+                venue=venue,
+            )
+            for day, venue in enumerate(("Rivermont Coliseum", "Ashport Fieldhouse") * 2, 1)
+        ],
+    )
+    await seeded.flush()
+
+    venues = await repository.most_common_home_venues(seeded, TEAM_COMETS)
+    assert venues == ["Ashport Fieldhouse", "Rivermont Coliseum"]
+
+
+async def test_most_common_home_venues_none_without_home_games(
     seeded: AsyncSession,
 ) -> None:
-    assert await repository.most_common_home_venue(seeded, TEAM_COMETS) is None
+    assert await repository.most_common_home_venues(seeded, TEAM_COMETS) == []
 
 
-async def test_most_common_home_venue_by_name_finds_a_side_with_no_teams_row(
+async def test_most_common_home_venues_by_name_finds_a_side_with_no_teams_row(
     seeded: AsyncSession,
 ) -> None:
     """A whole-competition side has no ``teams`` row but does have fixtures.
@@ -2860,11 +2880,11 @@ async def test_most_common_home_venue_by_name_finds_a_side_with_no_teams_row(
     )
     await seeded.flush()
 
-    venue = await repository.most_common_home_venue_by_name(seeded, LEAGUE_ID, "Ashport Republic")
-    assert venue == "Republic Arena"
+    venues = await repository.most_common_home_venues_by_name(seeded, LEAGUE_ID, "Ashport Republic")
+    assert venues == ["Republic Arena"]
 
 
-async def test_most_common_home_venue_by_name_is_case_insensitive(
+async def test_most_common_home_venues_by_name_is_case_insensitive(
     seeded: AsyncSession,
 ) -> None:
     """Provider casing drifts between the catalog and the fixture rows."""
@@ -2882,13 +2902,12 @@ async def test_most_common_home_venue_by_name_is_case_insensitive(
     )
     await seeded.flush()
 
-    assert (
-        await repository.most_common_home_venue_by_name(seeded, LEAGUE_ID, "ASHPORT REPUBLIC")
-        == "Republic Arena"
-    )
+    assert await repository.most_common_home_venues_by_name(
+        seeded, LEAGUE_ID, "ASHPORT REPUBLIC"
+    ) == ["Republic Arena"]
 
 
-async def test_most_common_home_venue_by_name_ignores_away_only_sides(
+async def test_most_common_home_venues_by_name_ignores_away_only_sides(
     seeded: AsyncSession,
 ) -> None:
     """A name that only ever plays away borrows nobody else's ground."""
@@ -2908,12 +2927,11 @@ async def test_most_common_home_venue_by_name_ignores_away_only_sides(
     await seeded.flush()
 
     assert (
-        await repository.most_common_home_venue_by_name(seeded, LEAGUE_ID, "Rivermont Union")
-        is None
+        await repository.most_common_home_venues_by_name(seeded, LEAGUE_ID, "Rivermont Union") == []
     )
 
 
-async def test_most_common_home_venue_by_name_stays_inside_its_league(
+async def test_most_common_home_venues_by_name_stays_inside_its_league(
     seeded: AsyncSession,
 ) -> None:
     """Names collide across leagues; a tally must not cross that boundary."""
@@ -2932,10 +2950,10 @@ async def test_most_common_home_venue_by_name_stays_inside_its_league(
     await seeded.flush()
 
     assert (
-        await repository.most_common_home_venue_by_name(
+        await repository.most_common_home_venues_by_name(
             seeded, "some-other-league", "Ashport Republic"
         )
-        is None
+        == []
     )
 
 

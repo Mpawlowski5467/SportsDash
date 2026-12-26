@@ -16,14 +16,15 @@ from app.db import session_scope
 from app.models import domain
 from app.models.domain import INDIVIDUAL_SPORTS, EventType, GameEvent, Sport
 from app.models.orm import PlayerFollowORM, PlayerORM
+from app.providers import espn_catalog
 from app.services import (
-    geocode,
     news,
     notify,
     notify_prefs,
     player_photos,
     repository,
     stadiums,
+    venue_coords,
     wiki,
 )
 from app.services.events import player_status_label
@@ -40,6 +41,9 @@ from app.scheduler.common import (
     _team_from_row,
 )
 from app.scheduler.stadium_cache import (
+    fixtures_name_home,
+    geocode_club_venue,
+    lookup_club_ground,
     refresh_competition_stadiums,
     refresh_game_venue_coords,
 )
@@ -743,10 +747,11 @@ async def _resolve_team_location(
 
     1. Ask the provider for a ``TeamLocation`` (it may carry coordinates,
        a venue name, or nothing).
-    2. Enrich by team name via TheSportsDB (``stadiums.lookup_stadium``):
+    2. Enrich by team name via TheSportsDB (:func:`lookup_club_ground`):
        this is what rescues soccer clubs — ESPN gives them no venue, but
        the name lookup yields the stadium, capacity, photo and often
-       coordinates.  Provider facts win; enrichment fills the gaps.
+       coordinates.  Provider facts win; enrichment fills the gaps.  A
+       record that turns out to be another team's is not used.
     3. Geocode a venue name (the provider's, the enrichment's, or the
        team's most-common stored-game venue) when no coordinates resolved.
     4. Stored-game venue: when the provider and enrichment had no venue
@@ -769,8 +774,21 @@ async def _resolve_team_location(
     except Exception:
         logger.exception("refresh_locations: get_team_location failed for %s — continuing", team.id)
 
+    # Where the club is known to play: the check on the record found below,
+    # and the fallback without one.
+    own_venues = [location.venue] if location is not None and location.venue else []
+    if not own_venues:
+        async with session_scope() as session:
+            own_venues = await repository.most_common_home_venues(session, team.id)
+
     # (2) TheSportsDB enrichment by team name (venue + facts + often coords).
-    enrichment = await stadiums.lookup_stadium(team.name, sport=league.sport.value)
+    country = espn_catalog.league_country_code(league)
+    enrichment = await lookup_club_ground(
+        team.name,
+        sport=league.sport.value,
+        country=country,
+        own_venues=own_venues if fixtures_name_home(league) else [],
+    )
     location = _merge_locations(location, enrichment)
 
     venue = location.venue if location is not None else None
@@ -780,14 +798,13 @@ async def _resolve_team_location(
         return location
 
     # (3)/(4) Need a venue name to geocode; fall back to stored games.
-    if not venue:
-        async with session_scope() as session:
-            venue = await repository.most_common_home_venue(session, team.id)
+    if not venue and own_venues:
+        venue = own_venues[0]
     if not venue:
         logger.info("refresh_locations: no venue known for %s — skipping for now", team.id)
         return None
 
-    coords = await geocode.geocode_venue(venue)
+    coords = await geocode_club_venue(venue, country)
     if coords is None:
         logger.info(
             "refresh_locations: could not geocode venue %r for %s — skipping",
@@ -849,6 +866,92 @@ async def _clear_area_only_team_locations() -> None:
         logger.info("refresh_locations: cleared %d area-centroid pin(s)", repaired)
 
 
+# ``app_meta`` key: the ``stadiums.MATCH_VERSION`` every followed team's saved
+# ground has been checked under.
+_TEAM_GROUND_MATCH_META_KEY = "team_ground_match_version"
+
+
+async def _recheck_team_grounds(leagues: dict[str, domain.League]) -> None:
+    """Ask again about followed teams that older matching rules may have put wrong.
+
+    The followed-team twin of the stadium sweep's re-check: a team whose own
+    home fixtures name another ground than the saved one is resolved once
+    more, and moved, kept or taken off the map by the answer.  Runs once per
+    ``stadiums.MATCH_VERSION``, and again on a later pass while a team has no
+    home fixture to compare with or TheSportsDB gave no answer for it.
+    """
+    version = str(stadiums.MATCH_VERSION)
+    async with session_scope() as session:
+        if await repository.get_meta(session, _TEAM_GROUND_MATCH_META_KEY) == version:
+            return
+        complete = True
+        doubtful: list[tuple[domain.League, domain.Team, domain.TeamLocation]] = []
+        for row in await repository.list_teams(session):
+            league = leagues.get(row.league_id)
+            if league is None or row.venue_lat is None or not fixtures_name_home(league):
+                continue
+            own_venues = await repository.most_common_home_venues(session, row.id)
+            if not own_venues:
+                complete = False
+            elif venue_coords.contradicted(row.home_venue, own_venues):
+                saved = domain.TeamLocation(
+                    venue=row.home_venue, capacity=row.venue_capacity, location=row.venue_location
+                )
+                doubtful.append((league, _team_from_row(row), saved))
+
+    for league, team, saved in doubtful:
+        provider = _provider_for(league)
+        if provider is None:
+            continue
+        location = await _resolve_team_location(provider, league, team)
+        known = {
+            "sport": league.sport.value,
+            "country": espn_catalog.league_country_code(league),
+        }
+        if not stadiums.lookup_settled(team.name, **known):
+            complete = False
+            continue
+        if location is not None and location.lat is not None:
+            if venue_coords.ground_name(location.venue) == venue_coords.ground_name(saved.venue):
+                continue
+        elif stadiums.saved_ground_stands(
+            await stadiums.lookup_stadium(team.name, **known),
+            venue=saved.venue,
+            location=saved.location,
+            capacity=saved.capacity,
+        ):
+            continue
+        logger.info(
+            "refresh_locations: %s was pinned at %r — moved to %r",
+            team.id,
+            saved.venue,
+            location.venue if location else None,
+        )
+        await _store_team_location(team.id, location)
+
+    if complete:
+        async with session_scope() as session:
+            await repository.set_meta(session, _TEAM_GROUND_MATCH_META_KEY, version)
+
+
+async def _store_team_location(team_id: str, location: domain.TeamLocation | None) -> None:
+    """Cache a followed team's ground on its row; ``None`` clears it."""
+    location = location or domain.TeamLocation()
+    async with session_scope() as session:
+        await repository.set_team_location(
+            session,
+            team_id,
+            location.venue,
+            location.lat,
+            location.lon,
+            capacity=location.capacity,
+            opened=location.opened,
+            image_url=location.image_url,
+            location=location.location,
+            surface=location.surface,
+        )
+
+
 async def refresh_locations() -> None:
     """Resolve + cache home-venue coordinates for followed teams (map view).
 
@@ -856,13 +959,19 @@ async def refresh_locations() -> None:
     resolved team is never geocoded again (the lat/lon are cached on the
     team row) — except for a team cached at an area centroid, which
     :func:`_clear_area_only_team_locations` puts back in the pending set
-    first.  Per-team failures are isolated so one unresolvable venue never
-    aborts the rest, and the job itself never raises (the scheduler and the
-    startup kick both rely on that).
+    first, and one that may sit at a namesake's ground, which
+    :func:`_recheck_team_grounds` asks about once.  Per-team failures are
+    isolated so one unresolvable venue never aborts the rest, and the job
+    itself never raises (the scheduler and the startup kick both rely on
+    that).
     """
     try:
         await _clear_area_only_team_locations()
         leagues, _ = await _load_leagues_and_teams()
+        try:
+            await _recheck_team_grounds(leagues)
+        except Exception:
+            logger.exception("refresh_locations: ground re-check failed — continuing")
         async with session_scope() as session:
             team_rows = await repository.list_teams(session)
             # Snapshot which teams still need coordinates, detached from
@@ -890,19 +999,7 @@ async def refresh_locations() -> None:
                 location = await _resolve_team_location(provider, league, team)
                 if location is None or location.lat is None or location.lon is None:
                     continue
-                async with session_scope() as session:
-                    await repository.set_team_location(
-                        session,
-                        team.id,
-                        location.venue,
-                        location.lat,
-                        location.lon,
-                        capacity=location.capacity,
-                        opened=location.opened,
-                        image_url=location.image_url,
-                        location=location.location,
-                        surface=location.surface,
-                    )
+                await _store_team_location(team.id, location)
                 resolved += 1
                 logger.info(
                     "refresh_locations: %s located at %r (%.4f, %.4f)",
@@ -934,7 +1031,9 @@ class _AboutFacts:
     description_source: str | None = None
 
 
-async def _resolve_team_info(team: domain.Team, sport: str) -> _AboutFacts | None:
+async def _resolve_team_info(
+    team: domain.Team, sport: str, country: str | None = None
+) -> _AboutFacts | None:
     """Resolve one team's "About" facts: TheSportsDB first, Wikipedia fallback.
 
     TheSportsDB's ``searchteams`` description is sport-correct and reliable,
@@ -944,7 +1043,7 @@ async def _resolve_team_info(team: domain.Team, sport: str) -> _AboutFacts | Non
     :mod:`app.services.wiki`).  All defensive — returns ``None`` when neither
     source has anything.
     """
-    info = await stadiums.lookup_team_info(team.name, sport=sport)
+    info = await stadiums.lookup_team_info(team.name, sport=sport, country=country)
     description = info.description if info is not None else None
     founded = info.founded if info is not None else None
     venue_description = info.venue_description if info is not None else None
@@ -1036,7 +1135,9 @@ async def refresh_team_info() -> None:
             if league is None:
                 continue
             try:
-                info = await _resolve_team_info(team, league.sport.value)
+                info = await _resolve_team_info(
+                    team, league.sport.value, espn_catalog.league_country_code(league)
+                )
                 if info is None:
                     continue
                 async with session_scope() as session:

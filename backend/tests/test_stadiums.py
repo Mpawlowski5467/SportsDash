@@ -5,7 +5,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from app.services import stadiums
+from app.models import domain
+from app.providers import espn_catalog
+from app.services import club_countries, stadiums
 from tests.tsdb_mock import install_tsdb_handler
 
 
@@ -13,6 +15,7 @@ from tests.tsdb_mock import install_tsdb_handler
 def _clear_caches() -> None:
     stadiums._cache.clear()
     stadiums._info_cache.clear()
+    stadiums._exact.clear()
 
 
 async def test_lookup_team_info_reads_description_and_founded(
@@ -543,3 +546,124 @@ async def test_lookup_stadium_only_rejects_a_known_sport_mismatch(
     location = await stadiums.lookup_stadium("Cinder Giants", sport=sport)
     assert location is not None
     assert location.venue == "Ember Park, Elmshire, Wessex"
+
+
+# --- a namesake from another country --------------------------------------
+
+_DEPORTIVO_ABROAD = {
+    "strTeam": "Deportivo Ember",
+    "strTeamAlternate": "Deportivo, CD Ember",
+    "strSport": "Soccer",
+    "strCountry": "Colombia",
+    "strStadium": "Estadio Ember",
+    "strLocation": "Port Ember, Colombia",
+    "strDescriptionEN": "A Colombian club.",
+    "idVenue": "88",
+}
+
+
+async def test_lookup_rejects_a_namesake_from_outside_the_leagues_country(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live fault: "Deportivo" of LaLiga was pinned at Deportivo Cali."""
+    paths: list[str] = []
+    install_tsdb_handler(monkeypatch, _search_only([_DEPORTIVO_ABROAD], paths))
+    known = {"sport": "soccer", "country": "esp"}
+
+    assert await stadiums.lookup_stadium("Deportivo", **known) is None
+    assert stadiums.lookup_settled("Deportivo", **known) is True
+    assert await stadiums.lookup_team_info("Deportivo", **known) is None
+    # Two searches (the caches are separate), and no venue lookup.
+    assert len(paths) == 2 and all("searchteams.php" in path for path in paths)
+    # The miss belongs to that league: asked without a country, it is found.
+    assert await stadiums.lookup_stadium("Deportivo", sport="soccer") is not None
+
+
+@pytest.mark.parametrize(
+    ("league_country", "club_country"),
+    [
+        ("eng", "Wales"),  # a league is not a border
+        ("fra", "Monaco"),
+        ("usa", "Canada"),
+        ("ned", "The Netherlands"),
+        ("tur", "Türkiye"),
+        ("tur", "Turkey"),
+        ("esp", None),  # a hit that names no country isn't a mismatch
+        ("esp", ""),
+    ],
+)
+async def test_lookup_accepts_every_country_a_leagues_clubs_come_from(
+    monkeypatch: pytest.MonkeyPatch, league_country: str, club_country: str | None
+) -> None:
+    team = {**_DEPORTIVO_ABROAD, "strCountry": club_country}
+    install_tsdb_handler(monkeypatch, _search_only([team], []))
+
+    hit = await stadiums.lookup_stadium("Deportivo", sport="soccer", country=league_country)
+    assert hit is not None and hit.venue == "Estadio Ember, Port Ember, Colombia"
+
+
+async def test_lookup_takes_the_right_country_from_several(monkeypatch: pytest.MonkeyPatch) -> None:
+    at_home = {**_DEPORTIVO_ABROAD, "strCountry": "Spain", "strStadium": "Riverside"}
+    install_tsdb_handler(monkeypatch, _search_only([_DEPORTIVO_ABROAD, at_home], []))
+
+    hit = await stadiums.lookup_stadium("Deportivo", sport="soccer", country="esp")
+    assert hit is not None and hit.venue == "Riverside, Port Ember, Colombia"
+
+
+def test_every_catalog_country_says_where_its_clubs_come_from() -> None:
+    """A country added to the wizard without an entry would go unchecked."""
+    for country in espn_catalog.COUNTRIES:
+        known = club_countries.club_countries(country.code)
+        assert known is not None and known.names and known.iso_codes, country.code
+    assert club_countries.club_countries(None) is None
+    assert club_countries.club_countries("uefa") is None
+
+
+async def test_matched_by_name_tells_a_club_from_its_namesakes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    team = {**_DEPORTIVO_ABROAD, "strTeam": "Zürich", "strTeamAlternate": "FC Zürich, FCZ"}
+    install_tsdb_handler(monkeypatch, _search_only([team], []))
+
+    for name, exact in (("Zurich", True), ("fc zurich", True), ("FC Zürich 2", False)):
+        assert stadiums.matched_by_name(name, sport="soccer") is False  # not looked up yet
+        await stadiums.lookup_stadium(name, sport="soccer")
+        assert stadiums.matched_by_name(name, sport="soccer") is exact, name
+
+
+@pytest.mark.parametrize(
+    ("hit", "venue", "location", "capacity", "stands"),
+    [
+        # Today's answer names the same ground, or the same place.
+        (domain.TeamLocation(venue="Ember Park, Elmshire"), "Ember Park", None, None, True),
+        (
+            domain.TeamLocation(venue="New Ground", location="Elmshire"),
+            "Ember Park",
+            "Elmshire",
+            9000,
+            True,
+        ),
+        # Another place, or no such club any more.
+        (
+            domain.TeamLocation(venue="New Ground", location="Wessex"),
+            "Ember Park",
+            "Elmshire",
+            9000,
+            False,
+        ),
+        (None, "Ember Park", "Elmshire", 9000, False),
+        # Never from a record: a venue name the team's own fixtures gave.
+        (None, "Ember Park", None, None, True),
+    ],
+)
+def test_saved_ground_stands(
+    hit: domain.TeamLocation | None,
+    venue: str,
+    location: str | None,
+    capacity: int | None,
+    stands: bool,
+) -> None:
+    assert (
+        stadiums.saved_ground_stands(hit, venue=venue, location=location, capacity=capacity)
+        is stands
+    )

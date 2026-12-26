@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import AsyncIterator
 
 import httpx
@@ -132,7 +133,9 @@ def geocoded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record every geocode query; resolve the real venue, else the centroid."""
     queries: list[str] = []
 
-    async def fake_geocode_venue(venue: str) -> tuple[float, float] | None:
+    async def fake_geocode_venue(
+        venue: str, *, countries: tuple[str, ...] = ()
+    ) -> tuple[float, float] | None:
         queries.append(venue)
         return VENUE_COORDS if venue == REAL_VENUE else AREA_CENTROID
 
@@ -318,7 +321,9 @@ async def test_competition_sweep_re_resolves_a_stadium_cached_at_a_centroid(
         name=TEAM_NAME,
         abbreviation="CIN",
     )
-    monkeypatch.setattr(espn_catalog, "get_catalog_league", lambda league_id: object())
+    monkeypatch.setattr(
+        espn_catalog, "get_catalog_league", lambda league_id: SimpleNamespace(national=False)
+    )
 
     async def fake_get_league_teams(catalog_league: object) -> list[espn_catalog.CatalogTeam]:
         return [catalog_team]
@@ -362,3 +367,132 @@ async def test_competition_sweep_re_resolves_a_stadium_cached_at_a_centroid(
     assert row.venue is None
     assert row.lat is None and row.lon is None
     assert geocoded == []
+
+
+# ---------------------------------------------------------------------------
+# A followed team saved at another club's ground
+# ---------------------------------------------------------------------------
+
+NAMESAKE_VENUE = "Rajono Stadionas, Jonava, Lithuania"
+
+
+def _namesake_handler(request: httpx.Request) -> httpx.Response:
+    """The search only finds a club of nearly the same name, somewhere else."""
+    assert "searchteams.php" in request.url.path
+    return httpx.Response(
+        200,
+        json={
+            "teams": [
+                {
+                    "strTeam": f"{TEAM_NAME} II",
+                    "strSport": "Soccer",
+                    "strStadium": "Rajono Stadionas",
+                    "strLocation": "Jonava, Lithuania",
+                    "intStadiumCapacity": "1000",
+                }
+            ]
+        },
+    )
+
+
+async def _save_ground(db: async_sessionmaker[AsyncSession], venue: str) -> None:
+    async with db() as session:
+        await repository.set_team_location(
+            session,
+            TEAM_ID,
+            venue,
+            AREA_CENTROID[0],
+            AREA_CENTROID[1],
+            capacity=1000,
+            location="Jonava, Lithuania",
+        )
+        await session.commit()
+
+
+@pytest.fixture
+def refresh_jobs(patched_scope: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let ``refresh_locations`` run whole: its leagues and its provider."""
+
+    async def leagues_and_teams() -> tuple[dict[str, domain.League], list[domain.Team]]:
+        return {LEAGUE_ID: LEAGUE}, [TEAM]
+
+    monkeypatch.setattr(scheduler_refresh, "_load_leagues_and_teams", leagues_and_teams)
+    monkeypatch.setattr(scheduler_refresh, "_provider_for", lambda league: _VenuelessProvider())
+
+
+async def _team_row(db: async_sessionmaker[AsyncSession]) -> TeamORM:
+    async with db() as session:
+        row = await repository.get_team(session, TEAM_ID)
+    assert row is not None
+    return row
+
+
+async def test_followed_team_moves_from_a_namesakes_ground_to_its_own(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Located already, so the job would never have revisited it."""
+    install_tsdb_handler(monkeypatch, _namesake_handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, NAMESAKE_VENUE)
+
+    await scheduler_refresh.refresh_locations()
+
+    row = await _team_row(db)
+    assert row.home_venue == REAL_VENUE
+    assert (row.venue_lat, row.venue_lon) == pytest.approx(VENUE_COORDS)
+    assert (row.venue_capacity, row.venue_location) == (None, None)
+
+    # Checked under these rules: the next pass asks nothing.
+    geocoded.clear()
+    await _save_ground(db, NAMESAKE_VENUE)
+    await scheduler_refresh.refresh_locations()
+    assert geocoded == []
+
+
+async def test_followed_team_keeps_its_ground_until_there_is_an_answer(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rate limit proves nothing; the pass that gets an answer moves it."""
+    refused = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, text="slow down") if refused else _namesake_handler(request)
+
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, NAMESAKE_VENUE)
+
+    await scheduler_refresh.refresh_locations()
+    assert (await _team_row(db)).home_venue == NAMESAKE_VENUE
+
+    refused = False
+    await scheduler_refresh.refresh_locations()
+    assert (await _team_row(db)).home_venue == REAL_VENUE
+
+
+async def test_followed_team_keeps_a_ground_its_fixtures_agree_with(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    searched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        searched.append(request.url.params["t"])
+        return _namesake_handler(request)
+
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, f"{REAL_VENUE}, {COARSE_AREA}")
+
+    await scheduler_refresh.refresh_locations()
+
+    assert (await _team_row(db)).home_venue == f"{REAL_VENUE}, {COARSE_AREA}"
+    assert (searched, geocoded) == ([], [])

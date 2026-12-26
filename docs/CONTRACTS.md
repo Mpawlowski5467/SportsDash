@@ -2030,7 +2030,7 @@ defect was the composition, not the geocoder.
 See *Loose ends* in [ROADMAP.md](../ROADMAP.md) for the two consequences
 that are still open: the repair has not been run against a live database,
 and a whole-competition team has no stored-fixture fallback to land on
-(`repository.most_common_home_venue()` is keyed by `team_id`, which those
+(`repository.most_common_home_venues()` is keyed by `team_id`, which those
 teams do not have), so it drops off the map instead of re-resolving.
 
 ### League logos in the picker (catalog owner)
@@ -2551,7 +2551,8 @@ Two real gaps fixed (both general, not hardcoded):
   fails on over-specified "Stadium, Street, District, City" strings but
   resolves the bare stadium name. Used by `jobs._resolve_team_location` and
   `_resolve_competition_stadium` in place of bare `geocode`. (Resolves e.g.
-  Tottenham's TheSportsDB string.)
+  Tottenham's TheSportsDB string.) Since 2026-12-26 both take
+  `countries=`, and the two jobs pass the league's; see *Map grounds*.
 
 ### Upcoming games on the map (`GET /api/map?days=`)
 - `GET /api/map` gains `days: int = Query(3, ge=1, le=30)`. `MapOut` gains
@@ -2565,7 +2566,9 @@ Two real gaps fixed (both general, not hardcoded):
   1. `wc_venues.resolve(game.venue)` (host tournaments — covers the WC);
   2. a followed home team's `venue_lat/lon` (home games);
   3. a venue-name index built from resolved `TeamORM` + `StadiumORM` rows
-     (covers away games at any already-located ground);
+     (covers away games at any already-located ground), by whole venue
+     string and, since 2026-12-26, by the ground's name alone (*Map
+     grounds*);
   4. a Redis-cached geocode (`venuecoords:{normalized}`), filled by a
      coalesced background job — games whose venue isn't cached yet are
      omitted this round and appear on a later poll (mirrors the existing
@@ -5145,7 +5148,7 @@ async def find_team_stadium(
   `stadiums.lookup_stadium` returns `None` both when TheSportsDB has no
   such team and when it could not be asked (HTTP 429, a timeout); only the
   first is kept in its process cache, and
-  `stadiums.lookup_settled(team_name, sport=...)` reports which it was
+  `stadiums.lookup_settled(team_name, sport=..., country=...)` reports which it was
   (a blank name is settled; it never makes a request). The sweep asks
   first (`_tsdb_answered`), and for an unanswered team it writes nothing
   yet: it logs `refresh_competition_stadiums: TheSportsDB is rate limiting
@@ -6290,3 +6293,152 @@ league and became
 a volleyball one: every team sport the ESPN catalog offers now has an
 entry. `test_history.py` — the same cases through
 `fetch_season_results`, each call carrying the season.
+
+## Map grounds: a fixture's short name, and a namesake's ground (2026-12-26)
+
+Two faults of the map, found in the Mac app on 2026-12-26 with 20 leagues
+followed in whole. Of the 66 games of the next three days only 33 were on
+it, although the ground of nearly every home side was stored; and about a
+dozen clubs stood at another club's ground (C.D. Nacional of Madeira in
+Jonava, Lithuania; Athletic Club of Bilbao in Minas Gerais, Brazil;
+St. Louis CITY SC in Louisville, Kentucky).
+
+Nothing in the API or the schema changes: no new field, no migration, and
+`tests/openapi_snapshot.json` is as it was.
+
+### Finding a game's ground (`services/venue_coords.py`)
+
+A stored venue is composed for the geocoder and says where the ground is
+("Villa Park, Aston, Birmingham"); a fixture says "Villa Park". The index
+only knew the whole string. A Redis install hid that behind the geocode
+cache; the Mac app has no Redis, so the game was left off.
+
+- `normalize` reads the words for "stadium" as one (Stadion, Stadyumu,
+  Stade, Stadio, Estadio) and writes `ø`, `ı`, `æ`, `ł`, `đ` as plain
+  letters, because one source names a ground in its own language and the
+  other in English: "Brann Stadion" and "Brann Stadium". The Redis keys of
+  such venues change with it and are geocoded afresh once.
+- `ground_name(venue)` is `normalize` of what stands before the first
+  comma. `build_index` files every located row under its whole string **and**
+  under its ground name.
+- **A whole string always wins** over a ground name.
+- **A ground name that two places share is left out.** Rows of one ground
+  name more than `_SAME_NAME_KM` (5) apart are two grounds ("Red Bull
+  Arena" is in Leipzig and in Harrison), and a missing game is better than
+  one in the wrong town. Closer than that they are one ground located
+  twice: two clubs sharing it, or a legacy row beside its copy.
+- `same_ground(one, other)` is the question the jobs below ask: does one
+  ground name have every word of the other ("Dens Park" and "The Scot Foam
+  Stadium at Dens Park", "Stadium de Toulouse" and "Stadium Municipal de
+  Toulouse")? Blank matches nothing. It is asked before anything is
+  geocoded, because the geocoder puts the two Toulouse names 6.5 km apart.
+
+### Accepting a search result (`services/stadiums.py`, `services/club_countries.py`)
+
+The free key's `searchteams.php` is loose and returns **one** team, so an
+ambiguous name can hand back only a namesake.
+
+- `lookup_stadium`, `lookup_team_info`, `lookup_settled` and
+  `matched_by_name` take `country`, the prefix of the league's ESPN code
+  (`espn_catalog.league_country_code`). A result from outside the countries
+  that league's clubs come from is a miss, the way one of another sport is;
+  a blank `strCountry` is not a mismatch. Both caches are keyed by it.
+- `club_countries.club_countries(code)` holds the countries, as TheSportsDB
+  spells them and as ISO codes. **A league is not a border:** Wales is in
+  England's row, Canada in the USA's, Monaco in France's. A league with no
+  country of its own (a confederation's cup, the NFL) is not checked. A
+  country added to `espn_catalog.COUNTRIES` needs a row here, and a test
+  says so.
+- `geocode(query, countries=...)` and `geocode_venue(...)` send them as
+  Nominatim's `countrycodes`.
+
+The country does not catch everything. "Seattle Sounders FC" finds the
+club's second team in Tacoma, "St. Louis CITY SC" finds Louisville City,
+"Alavés" finds the women's side, "Sarpsborg FK" finds a different club of
+exactly that name. So the result is also checked against where the club
+plays, by the one function both jobs use:
+
+```python
+# scheduler/stadium_cache.py
+async def lookup_club_ground(
+    team_name: str, *, sport: str, country: str | None, own_venues: list[str]
+) -> domain.TeamLocation | None
+```
+
+`own_venues` is the provider's venue for a followed team, else the venue
+most of its stored home fixtures name
+(`repository.most_common_home_venues` and `..._by_name`). It is a list
+because a club between two grounds can tie, and the alphabet, which used to
+settle that, proves nothing.
+
+1. No result, no `own_venues`, or the result is the `same_ground` as one of
+   them: the result as it is.
+2. Otherwise the result's ground and the first of `own_venues` are located.
+   Within `_SAME_GROUND_KM` (0.5) they are one ground under two names,
+   usually a sponsor's: the result, facts and all.
+3. Farther apart, the club's own venue is used with its geocoded
+   coordinates and **none** of the result's facts: the capacity and the
+   photo are the other ground's.
+4. Except that a result under the club's very own name
+   (`stadiums.matched_by_name`) stands when the two are more than
+   `_SAME_TOWN_KM` (25) apart. Then it is the geocoder that has found
+   another town's ground of that name.
+5. The club's own venue cannot be located: the result as it is. Nothing
+   contradicts it.
+
+The distances were measured on 190 clubs of 14 soccer leagues, with the
+fixture's bare name geocoded inside the league's country. Renamed grounds
+were 0.0 to 0.22 km from the stored one and different grounds 0.7 km or
+more. Where the names agreed, 5 of 143 were more than 25 km out ("Estadio
+Beira-Rio" by 1,307 km), which is what rule 4 is for.
+
+**A national team is never checked** (`fixtures_name_home(league)`): its
+"home" game at a tournament is at a host's stadium.
+
+### Pins already saved
+
+A located row is otherwise never asked about again, so the rules above
+would have reached new teams only.
+
+- `stadiums.MATCH_VERSION` is the version of the matching rules; bump it
+  when they change.
+- **Whole-league teams** (`stadium_cache._recheck_saved_grounds`): a row is
+  doubtful when it was fetched before this version first ran on this
+  database (`repository.matching_rules_since`, `app_meta`
+  `stadium_match_version`) **and** `venue_coords.contradicted` says the
+  team's stored home fixtures speak against it: they name another ground,
+  or the saved name is only a part of theirs. The second is how a pin in
+  the middle of a town is found ("Sandefjord", for the club that plays at
+  Sandefjord Arena, 8.6 km away). Each is resolved once more and stored
+  again, so `fetched_at` takes it out of the doubtful set for good.
+- **Followed teams** (`refresh._recheck_team_grounds`, called by
+  `refresh_locations`): the same comparison over the team rows, which carry
+  no date, so the pass is repeated until one gets an answer for every
+  doubtful team and finds a home fixture for every located one; then
+  `app_meta` `team_ground_match_version` closes it.
+- The answer moves the pin, or keeps it with its own coordinates and facts
+  when it has the very same ground name. When nothing can be located,
+  `stadiums.saved_ground_stands` decides: a pin whose facts came from a
+  record no longer accepted is taken off the map.
+- **No answer changes nothing.** A lookup TheSportsDB refused leaves the
+  pin where it is. The re-check pauses
+  (`_TSDB_RATE_LIMIT_PAUSE_SECONDS`, 30) and asks again, up to
+  `_TSDB_RECHECK_MAX_PAUSES` (5) times for one team — TheSportsDB was
+  measured shut for two minutes at a time — and then leaves the rest to a
+  later sweep.
+- The re-check runs **after** the sweep's leagues, at the throttled pace of
+  5 seconds, and asks `should_stop` before each team and after each pause.
+  A team missing from the map never waits behind one that is already on it.
+
+### Known limits
+
+- A club with no stored home fixture cannot be checked beyond sport and
+  country. Its pin is judged once it has one.
+- A result under the club's own name that is really another club's, more
+  than 25 km away in the same country, is still believed.
+- The About text of a followed club has the country check but not the
+  ground check.
+
+Tests (hermetic): `test_venue_coords.py`, `test_stadiums.py`,
+`test_geocode.py`, `test_stadium_cache.py`, `test_map_coarse_locations.py`
+and `test_api.py::test_map_places_a_game_at_a_ground_stored_with_its_town`.

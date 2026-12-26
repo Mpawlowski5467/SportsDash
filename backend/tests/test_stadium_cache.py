@@ -146,7 +146,7 @@ async def test_game_venue_coords_does_no_geocoding_without_redis(
     monkeypatch.setattr(get_settings(), "redis_url", None)
     geocoded: list[str] = []
 
-    async def fake_geocode(venue: str) -> tuple[float, float]:
+    async def fake_geocode(venue: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float]:
         geocoded.append(venue)
         return (1.0, 2.0)
 
@@ -172,7 +172,7 @@ async def test_game_venue_coords_geocodes_pending_venue_when_redis_configured(
     geocoded: list[str] = []
     stored: list[tuple[str, tuple[float, float] | None]] = []
 
-    async def fake_geocode(venue: str) -> tuple[float, float]:
+    async def fake_geocode(venue: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float]:
         geocoded.append(venue)
         return (12.0, 34.0)
 
@@ -580,6 +580,8 @@ class Tsdb:
     fields: dict[str, list[CatalogTeam]] = field(default_factory=dict)  # by league id
     refusals: dict[str, int] = field(default_factory=dict)  # team -> searches still to answer 429
     unknown: set[str] = field(default_factory=set)  # team names it has no record of
+    records: dict[str, dict[str, Any]] = field(default_factory=dict)  # team -> its own answer
+    places: dict[str, tuple[float, float] | None] = field(default_factory=dict)  # by venue name
     searches: list[str] = field(default_factory=list)  # team names searched, in order
     geocoded: list[str] = field(default_factory=list)  # venue names sent to the geocoder
     sleeps: list[float] = field(default_factory=list)  # every delay the sweep asked for
@@ -626,6 +628,8 @@ def tsdb(
             return httpx.Response(429, text="<html>rate limited</html>")
         if name in state.unknown:
             return httpx.Response(200, json={"teams": None})
+        if name in state.records:
+            return httpx.Response(200, json={"teams": [state.records[name]]})
         return httpx.Response(
             200,
             json={
@@ -641,9 +645,9 @@ def tsdb(
             },
         )
 
-    async def fake_geocode(venue: str) -> tuple[float, float]:
+    async def fake_geocode(venue: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float]:
         state.geocoded.append(venue)
-        return GEOCODED
+        return state.places.get(venue, GEOCODED)
 
     real_sleep = asyncio.sleep
 
@@ -1024,3 +1028,315 @@ async def test_follow_change_during_the_stadium_stage_restarts_the_pass_within_o
     rows = await _stadiums(db)
     assert len(rows) == len(teams)
     assert all(row["lat"] is not None for row in rows.values())
+
+
+# ---------------------------------------------------------------------------
+# A record that is another team's
+# ---------------------------------------------------------------------------
+
+SOUNDERS = CatalogTeam(provider_key="9726", name="Harbour Sounders", abbreviation="HAR")
+OWN_GROUND = (47.5953, -122.3316)
+OTHER_TOWN = (47.2381, -122.4970)  # ~40 km south
+ACROSS_TOWN = (47.6100, -122.2000)  # ~10 km east
+
+
+def _record(name: str, stadium: str, **facts: Any) -> dict[str, Any]:
+    """A search hit with no venue record, so its ground has to be geocoded."""
+    return {
+        "strTeam": name,
+        "strSport": "Soccer",
+        "strCountry": "United States",
+        "strStadium": stadium,
+        "strLocation": "Sound County",
+        "intStadiumCapacity": "6500",
+        "idVenue": "0",
+        **facts,
+    }
+
+
+async def _home_fixture(
+    db: async_sessionmaker[AsyncSession], league_id: str, team_name: str, venue: str
+) -> None:
+    async with db() as session:
+        session.add(
+            GameORM(
+                id=f"espn:{league_id}-{team_name}-{venue}",
+                league_id=league_id,
+                home_team_id=None,
+                away_team_id=None,
+                home_name=team_name,
+                away_name="Visitors",
+                start_time=utcnow() + timedelta(days=2),
+                venue=venue,
+                phase="scheduled",
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("record_name", "record_place", "own_place", "venue", "capacity"),
+    [
+        # A reserve side's ground, in the next town: the fixtures' ground wins.
+        ("Harbour Sounders 2", OTHER_TOWN, OWN_GROUND, "Lumen Park", None),
+        # A different club of the very same name, across town.
+        ("Harbour Sounders", ACROSS_TOWN, OWN_GROUND, "Lumen Park", None),
+        # One place under two names: a sponsor's.  The record keeps its facts.
+        ("Harbour Sounders 2", OWN_GROUND, OWN_GROUND, "Cheney Field, Sound County", 6500),
+        # The club's own record, and a fixture venue the geocoder found in
+        # another town: the geocoder is the one that is wrong.
+        ("Harbour Sounders", OTHER_TOWN, OWN_GROUND, "Cheney Field, Sound County", 6500),
+        # The fixtures' ground cannot be located, so nothing contradicts.
+        ("Harbour Sounders 2", OTHER_TOWN, None, "Cheney Field, Sound County", 6500),
+    ],
+)
+async def test_sweep_checks_a_record_against_the_teams_own_fixtures(
+    db: async_sessionmaker[AsyncSession],
+    tsdb: Tsdb,
+    record_name: str,
+    record_place: tuple[float, float],
+    own_place: tuple[float, float] | None,
+    venue: str,
+    capacity: int | None,
+) -> None:
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(record_name, "Cheney Field")}
+    tsdb.places = {"Cheney Field, Sound County": record_place, "Lumen Park": own_place}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["venue"], row["capacity"]) == (venue, capacity)
+    placed = own_place if venue == "Lumen Park" else record_place
+    assert (row["lat"], row["lon"]) == placed
+
+
+async def test_sweep_does_not_judge_a_nation_by_its_tournament_fixtures(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """A World Cup "home" game is at a host stadium, not at the nation's own."""
+    nation = CatalogTeam(provider_key="478", name="Emberland", abbreviation="EMB")
+    tsdb.fields = {"worldcup": [nation]}
+    tsdb.records = {nation.name: _record("Ember Land", "National Stadium", strCountry="Emberland")}
+    tsdb.places = {"National Stadium, Sound County": OTHER_TOWN, "MetLife Stadium": OWN_GROUND}
+    await _follow_whole(db, "worldcup")
+    await _home_fixture(db, "worldcup", nation.name, "MetLife Stadium")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:478"]
+    assert row["venue"] == "National Stadium, Sound County"
+    assert tsdb.geocoded == ["National Stadium, Sound County"]
+
+
+# ---------------------------------------------------------------------------
+# Pins saved under older matching rules
+# ---------------------------------------------------------------------------
+
+
+def _saved_pin(team: CatalogTeam, venue: str, location: str | None = "Port Ember") -> StadiumORM:
+    return StadiumORM(
+        key=f"espn:soccer:{team.provider_key}",
+        team_name=team.name,
+        venue=venue,
+        lat=OTHER_TOWN[0],
+        lon=OTHER_TOWN[1],
+        capacity=1000 if location else None,
+        location=location,
+        resolved=True,
+        fetched_at=datetime(2026, 6, 21, 9, 42, tzinfo=timezone.utc),
+    )
+
+
+async def test_recheck_moves_a_club_pinned_at_a_namesakes_ground(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live fault: C.D. Nacional of Madeira, saved at a ground in Lithuania.
+
+    Located already, so nothing would ever have asked about it again.
+    """
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record("Sounders FK", "Rajono", strCountry="Lithuania")}
+    tsdb.places = {"Lumen Park": OWN_GROUND}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania"))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["venue"], row["lat"], row["lon"]) == ("Lumen Park", *OWN_GROUND)
+    # None of the namesake's facts stay behind.
+    assert (row["capacity"], row["location"]) == (None, None)
+    assert tsdb.searches == [SOUNDERS.name]
+
+    # Asked about once, not on every sweep.
+    stadiums._cache.clear()
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    assert tsdb.searches == [SOUNDERS.name]
+
+
+async def test_recheck_keeps_a_pin_whose_ground_only_has_a_new_name(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Harbour Ground")}
+    tsdb.places = {
+        "Harbour Ground, Sound County": (47.23811, -122.49701),
+        "Sponsor Arena": OTHER_TOWN,
+    }
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Sponsor Arena")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Harbour Ground, Port Ember"))
+    before = (await _stadiums(db))["espn:soccer:9726"]
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    after = (await _stadiums(db))["espn:soccer:9726"]
+    assert after.pop("fetched_at") > before.pop("fetched_at")
+    assert after == before  # the very same pin, not one geocoded anew
+
+
+async def test_recheck_leaves_a_pin_alone_when_tsdb_gives_no_answer(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """A refusal says nothing about the pin, so it neither moves nor goes."""
+    second = CatalogTeam(provider_key="9727", name="Harbour City", abbreviation="HCY")
+    tsdb.fields = {"mls": [SOUNDERS, second]}
+    tsdb.refusals = {SOUNDERS.name: 6}
+    await _follow_whole(db, "mls")
+    for team in (SOUNDERS, second):
+        await _home_fixture(db, "mls", team.name, "Lumen Park")
+        await _seed_stadium(db, _saved_pin(team, "Rajono, Jonava, Lithuania"))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert await _stadiums(db) == before
+    # Five pauses, and the rest is left for a later sweep …
+    assert tsdb.searches == [SOUNDERS.name] * 6
+    assert tsdb.sleeps == [PAUSE] * 5
+    # … which does ask.
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    assert tsdb.searches[6:] == [SOUNDERS.name, second.name]
+
+
+async def test_recheck_waits_out_a_refusal_of_two_minutes(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """One pause is not enough: TheSportsDB stayed shut for 121 seconds."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record("Sounders FK", "Rajono", strCountry="Lithuania")}
+    tsdb.places = {"Lumen Park": OWN_GROUND}
+    tsdb.refusals = {SOUNDERS.name: 4}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania"))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert (await _stadiums(db))["espn:soccer:9726"]["venue"] == "Lumen Park"
+    assert tsdb.sleeps == [PAUSE] * 4 + [SLOW_PACE]
+
+
+async def test_recheck_steps_aside_for_a_save(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Asked before each team and after each pause, like the sweep itself."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.refusals = {SOUNDERS.name: 1}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania"))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums(lambda: PAUSE in tsdb.sleeps)
+
+    assert tsdb.searches == [SOUNDERS.name]
+    assert await _stadiums(db) == before
+
+
+async def test_recheck_takes_a_namesakes_pin_off_when_nothing_else_is_known(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.unknown = {SOUNDERS.name}
+    tsdb.places = {"Lumen Park": None}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania"))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["venue"], row["lat"], row["resolved"]) == (None, None, True)
+
+
+async def test_recheck_keeps_a_pin_at_one_of_two_grounds(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live near miss: a club with as many home games at each of two
+    grounds.  The tally's tiebreak is the alphabet, which proves nothing."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Aldermere Stadium")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Rajono Stadium")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono Stadyumu, Port Ember"))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert tsdb.searches == []
+    assert await _stadiums(db) == before
+
+
+async def test_recheck_moves_a_pin_saved_at_the_middle_of_its_town(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live fault: "Sandefjord", 8.6 km from Sandefjord Arena."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Ember Arena")}
+    tsdb.places = {"Ember Arena, Sound County": OWN_GROUND}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Ember Arena")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Ember", location=None))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["venue"], row["lat"], row["lon"]) == ("Ember Arena, Sound County", *OWN_GROUND)
+
+
+async def test_recheck_asks_only_about_pins_the_fixtures_contradict(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """No lookup for a pin that agrees, or that nothing can be said about."""
+    agrees = CatalogTeam(provider_key="9728", name="Harbour Rovers", abbreviation="HRO")
+    unplayed = CatalogTeam(provider_key="9729", name="Harbour Athletic", abbreviation="HAT")
+    tsdb.fields = {"mls": [agrees, unplayed]}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", agrees.name, "Rovers Park")
+    await _seed_stadium(db, _saved_pin(agrees, "Rovers Park, Port Ember"))
+    await _seed_stadium(db, _saved_pin(unplayed, "Athletic Ground, Port Ember"))
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert (tsdb.searches, tsdb.sleeps) == ([], [])
+    assert await _stadiums(db) == before
+
+
+async def test_recheck_comes_after_the_teams_missing_from_the_map(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    missing = CatalogTeam(provider_key="1", name="Aldermere", abbreviation="ALD")
+    tsdb.fields = {"mls": [SOUNDERS], "epl": [missing]}
+    await _follow_whole(db, "mls", "epl")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _saved_pin(SOUNDERS, "Rajono, Jonava, Lithuania"))
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert tsdb.searches == [missing.name, SOUNDERS.name]

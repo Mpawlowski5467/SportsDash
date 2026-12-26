@@ -40,8 +40,11 @@ _rate_lock = asyncio.Lock()
 _last_request_at = 0.0
 
 
-async def geocode(query: str) -> tuple[float, float] | None:
+async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float] | None:
     """Resolve a free-text place query to ``(lat, lon)``; ``None`` on miss.
+
+    ``countries`` (ISO 3166-1 alpha-2 codes) limits the search to them: a
+    bare "Red Bull Arena" is in Leipzig as well as in New Jersey.
 
     Serialized and rate-limited to <=1 request/second across the whole
     process.  Never raises: any failure (empty query, network/timeout,
@@ -52,7 +55,9 @@ async def geocode(query: str) -> tuple[float, float] | None:
     if not query:
         return None
 
-    params = {"q": query, "format": "json", "limit": 1}
+    params: dict[str, str | int] = {"q": query, "format": "json", "limit": 1}
+    if countries:
+        params["countrycodes"] = ",".join(countries)
     try:
         async with _rate_lock:
             await _respect_rate_limit()
@@ -96,18 +101,21 @@ def _venue_query_variants(venue: str) -> list[str]:
     return ordered
 
 
-async def geocode_venue(venue: str) -> tuple[float, float] | None:
+async def geocode_venue(
+    venue: str, *, countries: tuple[str, ...] = ()
+) -> tuple[float, float] | None:
     """Geocode a stadium/venue string, retrying with trimmed variants.
 
     Wraps :func:`geocode` with :func:`_venue_query_variants` so an
     over-specified venue string (e.g. TheSportsDB's "Tottenham Hotspur
     Stadium, Bill Nicholson Way, Tottenham, London", which Nominatim can't
     resolve, while the bare stadium name resolves fine) still lands on the
-    map.  Returns the first variant that resolves, or ``None``.  Never
-    raises (``geocode`` is itself never-raise).
+    map.  Returns the first variant that resolves, or ``None``.
+    ``countries`` limits every variant, as in :func:`geocode`.  Never raises
+    (``geocode`` is itself never-raise).
     """
     for variant in _venue_query_variants(venue or ""):
-        coords = await geocode(variant)
+        coords = await geocode(variant, countries=countries)
         if coords is not None:
             return coords
     return None

@@ -1903,6 +1903,51 @@ async def test_map_games_mode(client, seed, db, monkeypatch) -> None:
     assert any(team["team_id"] == TEAM_FOXES for team in data["teams"])
 
 
+async def test_map_places_a_game_at_a_ground_stored_with_its_town(
+    client: AsyncClient, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fixture's bare ground name finds the stadium row that adds the town.
+
+    Without Redis (the Mac app) there is no other way to place it: 9 of 10
+    Premier League games were missing from the map.
+    """
+    from app.scheduler import jobs
+    from app.services import repository
+
+    monkeypatch.setattr(get_settings(), "redis_url", None)
+    monkeypatch.setattr(jobs, "kick_locations_if_pending", lambda: None)
+    monkeypatch.setattr(jobs, "kick_competition_stadiums", lambda: None)
+
+    async with db() as session:
+        await repository.upsert_stadium(
+            session,
+            "espn:soccer:9001",
+            "Quarry Villa",
+            venue="Quarry Park, Aston, Elmshire",
+            lat=52.5092,
+            lon=-1.8848,
+        )
+        session.add(
+            GameORM(
+                id="mock:vc-map-town",
+                league_id=LEAGUE_ID,
+                home_team_id=None,
+                away_team_id=None,
+                home_name="Quarry Villa",
+                away_name="Mystery B",
+                start_time=utcnow() + timedelta(hours=8),
+                venue="Quarry Park",
+                phase="scheduled",
+            )
+        )
+        await session.commit()
+
+    games = {game["game_id"]: game for game in (await client.get("/api/map")).json()["games"]}
+    placed = games["mock:vc-map-town"]
+    assert (placed["lat"], placed["lon"]) == (52.5092, -1.8848)
+    assert placed["venue"] == "Quarry Park"
+
+
 async def test_map_without_redis_omits_unresolved_venues_without_kick(
     client: AsyncClient, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:

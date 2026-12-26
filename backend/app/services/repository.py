@@ -409,6 +409,20 @@ async def upsert_stadium(
     return row
 
 
+async def matching_rules_since(session: AsyncSession, meta_key: str, version: int) -> datetime:
+    """When ``version`` of a matching rule first ran against this database.
+
+    Recorded in ``app_meta`` on the first call for a version, so a row
+    fetched before the returned time was matched under an older rule.
+    """
+    stored, _, since = (await get_meta(session, meta_key) or "").partition(" ")
+    if stored == str(version):
+        return datetime.fromisoformat(since)
+    now = utcnow()
+    await set_meta(session, meta_key, f"{version} {now.isoformat()}")
+    return now
+
+
 # ---------------------------------------------------------------------------
 # Games
 # ---------------------------------------------------------------------------
@@ -815,14 +829,20 @@ async def recent_finals_for_name(
     return list(result.scalars().all())
 
 
-async def most_common_home_venue(session: AsyncSession, team_id: str) -> str | None:
+def _top_of_tally(rows: Sequence[Any]) -> list[str]:
+    """The values sharing the top count, from ``(value, count)`` rows, top first."""
+    return [value for value, count in rows if count == rows[0][1]]
+
+
+async def most_common_home_venues(session: AsyncSession, team_id: str) -> list[str]:
     """The venue a team hosts at most often, from stored home games.
 
     A geocode fallback for the location job: when a provider yields no
     venue name, the team's own home fixtures usually carry one.  Only
     home games count (the away venue belongs to the opponent), non-null
-    venues are tallied, and the most frequent wins (id as a stable
-    tiebreaker).  ``None`` when no home game has a venue.
+    venues are tallied, and the most frequent wins.  A list, because a team
+    between two grounds can tie: every venue that shares the top count, in
+    name order.  Empty when no home game has a venue.
     """
     stmt = (
         select(GameORM.venue, func.count().label("n"))
@@ -832,19 +852,16 @@ async def most_common_home_venue(session: AsyncSession, team_id: str) -> str | N
         )
         .group_by(GameORM.venue)
         .order_by(func.count().desc(), GameORM.venue.asc())
-        .limit(1)
     )
-    result = await session.execute(stmt)
-    row = result.first()
-    return row[0] if row is not None else None
+    return _top_of_tally((await session.execute(stmt)).all())
 
 
-async def most_common_home_venue_by_name(
+async def most_common_home_venues_by_name(
     session: AsyncSession, league_id: str, team_name: str
-) -> str | None:
+) -> list[str]:
     """The venue a *named* side hosts at most often, from stored home games.
 
-    The same tally as :func:`most_common_home_venue`, keyed by name within
+    The same tally as :func:`most_common_home_venues`, keyed by name within
     one league instead of by ``team_id``.  A whole-competition team (a
     national side followed via ``follow_all``) has no ``teams`` row, so the
     id-keyed query can never find it — yet its fixtures are stored like any
@@ -855,7 +872,7 @@ async def most_common_home_venue_by_name(
     Names are compared through SQL's own ``lower()`` on both sides so the
     two agree whatever the backend does with non-ASCII (SQLite's is
     ASCII-only, Postgres' is not) — matching a name to itself must not
-    depend on that.  ``None`` when no home game under that name has a venue.
+    depend on that.  Empty when no home game under that name has a venue.
     """
     stmt = (
         select(GameORM.venue, func.count().label("n"))
@@ -866,11 +883,8 @@ async def most_common_home_venue_by_name(
         )
         .group_by(GameORM.venue)
         .order_by(func.count().desc(), GameORM.venue.asc())
-        .limit(1)
     )
-    result = await session.execute(stmt)
-    row = result.first()
-    return row[0] if row is not None else None
+    return _top_of_tally((await session.execute(stmt)).all())
 
 
 async def league_has_games_in_window(
