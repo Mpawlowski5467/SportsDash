@@ -620,6 +620,7 @@ async def test_sweep_logs_what_it_adopted_and_what_it_refused(
 PACE = scheduler_stadium_cache._COMPETITION_RESOLVE_DELAY_SECONDS
 SLOW_PACE = scheduler_stadium_cache._COMPETITION_THROTTLED_DELAY_SECONDS
 PAUSE = scheduler_stadium_cache._TSDB_RATE_LIMIT_PAUSE_SECONDS
+MAX_PAUSES = scheduler_stadium_cache._TSDB_MAX_PAUSES
 
 HERONS = CatalogTeam(provider_key="2", name="Marlow Herons", abbreviation="MAR")
 OTTERS = CatalogTeam(provider_key="3", name="Saltmarsh Otters", abbreviation="SAL")
@@ -736,7 +737,7 @@ def tsdb(
 async def test_sweep_waits_out_a_rate_limit_and_resolves_the_team(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A refused lookup is asked once more, after a pause, and nothing is
+    """A refused lookup is asked again, after a pause, and nothing is
     written in between.
 
     Measured on a real database: 29 teams were each answered HTTP 429 and
@@ -767,14 +768,32 @@ async def test_sweep_waits_out_a_rate_limit_and_resolves_the_team(
     assert len(said) == 1 and BRUINS.name in said[0]
 
 
-async def test_sweep_records_what_the_second_attempt_gets_when_it_is_refused_too(
+async def test_sweep_waits_out_a_refusal_of_two_minutes_for_a_missing_team(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:
-    """Refused again after the pause, the team is resolved the way it always
+    """The live fault: TheSportsDB shuts for about two minutes, and one pause
+    of half a minute put Falkirk and Alanyaspor down as having no stadium."""
+    tsdb.fields = {"nhl": [BRUINS, HERONS]}
+    tsdb.refusals = {BRUINS.name: MAX_PAUSES}
+    await _follow_whole(db, "nhl")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert MAX_PAUSES * PAUSE > 121  # as long as it was measured to stay shut
+    assert tsdb.searches == [BRUINS.name] * (MAX_PAUSES + 1) + [HERONS.name]
+    assert tsdb.sleeps == [PAUSE] * MAX_PAUSES + [SLOW_PACE] * 2
+    assert tsdb.writes == ["espn:nhl:1", "espn:nhl:2"]
+    assert (await _stadiums(db))["espn:nhl:1"]["venue"] == "Tidewater Bruins Arena, Port Ember"
+
+
+async def test_sweep_records_what_it_gets_when_the_answer_never_comes(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Refused after every pause, the team is resolved the way it always
     was: from the venue its own stored home fixtures name, geocoded.  One
     write, and it is the row — never a miss first and a location after."""
     tsdb.fields = {"nhl": [BRUINS]}
-    tsdb.refusals = {BRUINS.name: 2}
+    tsdb.refusals = {BRUINS.name: 99}
     await _follow_whole(db, "nhl")
     async with db() as session:
         session.add(
@@ -792,8 +811,9 @@ async def test_sweep_records_what_the_second_attempt_gets_when_it_is_refused_too
 
     await scheduler_stadium_cache.refresh_competition_stadiums()
 
-    assert tsdb.searches == [BRUINS.name, BRUINS.name]
-    assert tsdb.sleeps == [PAUSE, SLOW_PACE]
+    # The last search is the resolve's own.
+    assert tsdb.searches == [BRUINS.name] * (MAX_PAUSES + 2)
+    assert tsdb.sleeps == [PAUSE] * MAX_PAUSES + [SLOW_PACE]
     assert tsdb.geocoded == ["Old Tidewater Rink"]
     assert tsdb.writes == ["espn:nhl:1"]
     row = (await _stadiums(db))["espn:nhl:1"]
@@ -802,13 +822,13 @@ async def test_sweep_records_what_the_second_attempt_gets_when_it_is_refused_too
     assert row["capacity"] is None  # the fallback knows a place, not the ground's facts
 
 
-async def test_sweep_never_waits_on_a_team_twice_and_lets_its_miss_cool_down(
+async def test_sweep_gives_up_on_a_team_and_lets_its_miss_cool_down(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:
-    """One pause per team, however long TheSportsDB keeps refusing.
+    """The waiting ends, however long TheSportsDB keeps refusing.
 
-    With no fixture venue to fall back on the second refusal is recorded as
-    a miss, and that row is the point: it is what stops the map kicking a
+    With no fixture venue to fall back on the team is then recorded as a
+    miss, and that row is the point: it is what stops the map kicking a
     sweep on every poll, and its cool-down keeps the next sweep from asking
     again at once.
     """
@@ -818,16 +838,16 @@ async def test_sweep_never_waits_on_a_team_twice_and_lets_its_miss_cool_down(
 
     await scheduler_stadium_cache.refresh_competition_stadiums()
 
-    assert tsdb.searches == [BRUINS.name, BRUINS.name]
-    assert tsdb.sleeps == [PAUSE, SLOW_PACE]
+    searches, sleeps = list(tsdb.searches), list(tsdb.sleeps)
+    assert searches == [BRUINS.name] * (MAX_PAUSES + 2)
+    assert sleeps == [PAUSE] * MAX_PAUSES + [SLOW_PACE]
     assert tsdb.writes == ["espn:nhl:1"]
     row = (await _stadiums(db))["espn:nhl:1"]
     assert row["lat"] is None and row["resolved"] is True
 
     await scheduler_stadium_cache.refresh_competition_stadiums()
 
-    assert tsdb.searches == [BRUINS.name, BRUINS.name]  # cooling down: not asked again
-    assert tsdb.sleeps == [PAUSE, SLOW_PACE]
+    assert (tsdb.searches, tsdb.sleeps) == (searches, sleeps)  # cooling down: not asked again
     assert tsdb.writes == ["espn:nhl:1"]
 
 
@@ -876,29 +896,23 @@ async def test_sweep_slows_down_for_the_rest_of_the_pass_after_a_refusal(
     assert all(row["lat"] is not None for row in rows.values())
 
 
-async def test_sweep_stops_waiting_once_pauses_keep_changing_nothing(
+async def test_sweep_stops_waiting_once_a_team_was_kept_waiting_for_nothing(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:
-    """TheSportsDB has refused every lookup for a whole session before.  A
-    pause per team would then hold the sweep — and the rest of the daily
-    refresh pass queued behind it — for half a minute times the field.
-    After a few pauses that bought nothing the pass records what it gets,
-    as it used to, still at the slow pace."""
-    limit = scheduler_stadium_cache._TSDB_MAX_FRUITLESS_PAUSES
-    teams = [BRUINS, HERONS, OTTERS, WRENS, LYNXES]
-    assert len(teams) > limit
+    """TheSportsDB has refused every lookup for a whole session before.
+    Waiting on each team would then hold the sweep — and the rest of the
+    daily refresh pass queued behind it — for minutes times the field.  After
+    the first team it never answered for, the pass records what it gets, as
+    it used to, still at the slow pace."""
+    teams = [BRUINS, HERONS, OTTERS]
     tsdb.fields = {"nhl": teams}
     tsdb.refusals = {team.name: 99 for team in teams}
     await _follow_whole(db, "nhl")
 
     await scheduler_stadium_cache.refresh_competition_stadiums()
 
-    waited_on, not_waited_on = teams[:limit], teams[limit:]
-    assert tsdb.searches == [
-        *(name for team in waited_on for name in (team.name, team.name)),
-        *(team.name for team in not_waited_on),
-    ]
-    assert tsdb.sleeps == [PAUSE, SLOW_PACE] * limit + [SLOW_PACE] * len(not_waited_on)
+    assert tsdb.searches == [BRUINS.name] * (MAX_PAUSES + 2) + [HERONS.name, OTTERS.name]
+    assert tsdb.sleeps == [PAUSE] * MAX_PAUSES + [SLOW_PACE] * len(teams)
     rows = await _stadiums(db)
     assert len(rows) == len(teams)
     assert all(row["lat"] is None and row["resolved"] is True for row in rows.values())
@@ -907,10 +921,9 @@ async def test_sweep_stops_waiting_once_pauses_keep_changing_nothing(
 async def test_sweep_keeps_waiting_while_each_pause_gets_an_answer(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:
-    """Only a pause that changed nothing counts against the limit above: one
-    that got the team its answer was worth taking, however many there are."""
+    """Only a team it never answered for ends the waiting: a pause that got a
+    team its answer was worth taking, however many there are."""
     teams = [BRUINS, HERONS, OTTERS, WRENS, LYNXES]
-    assert len(teams) > scheduler_stadium_cache._TSDB_MAX_FRUITLESS_PAUSES
     tsdb.fields = {"nhl": teams}
     tsdb.refusals = {team.name: 1 for team in teams}
     await _follow_whole(db, "nhl")

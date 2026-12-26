@@ -5160,23 +5160,26 @@ async def find_team_stadium(
   (a blank name is settled; it never makes a request). The sweep asks
   first (`_tsdb_answered`), and for an unanswered team it writes nothing
   yet: it logs `refresh_competition_stadiums: TheSportsDB is rate limiting
-  (no answer for <team>) — pausing …`, sleeps
-  `_TSDB_RATE_LIMIT_PAUSE_SECONDS` (30) with no database session open, and
-  resolves the team once more. Whatever that second attempt gets is
-  recorded as before — the stored-fixture venue geocoded, or a miss row
-  with its 15-minute cool-down — so a team is never waited on twice and
-  the map still gets the row that stops it kicking a sweep on every poll.
+  (no answer for <team>) — asking again …` and waits the refusal out
+  (`_waited_out`): `_TSDB_RATE_LIMIT_PAUSE_SECONDS` (30) with no database
+  session open, then the question again, up to `_TSDB_MAX_PAUSES` (5) times.
   A definitive miss is recorded at once, with no pause. From the first
   refusal on, the pass resolves every `_COMPETITION_THROTTLED_DELAY_SECONDS`
   (5) instead of every `_COMPETITION_RESOLVE_DELAY_SECONDS` (1), in every
-  league still to come. A pause whose retry still got no answer is
-  "fruitless"; after `_TSDB_MAX_FRUITLESS_PAUSES` (3) of them the pass
-  stops waiting and behaves exactly as it did before this change, still at
-  the slow pace — TheSportsDB has refused every lookup for a whole session
-  before, no pause will outlast that, and each one holds up the stages of
-  the pass that come after the sweep (and the status's `refreshing` flag
-  with them) for another half minute. A pause that got its team an answer
-  does not count.
+  league still to come. When all the pauses got a team no answer, it is
+  resolved the way it always was and whatever that gets is recorded — the
+  stored-fixture venue geocoded, or a miss row with its 15-minute
+  cool-down — so the map still gets the row that stops it kicking a sweep
+  on every poll. The pass then stops waiting, for every team still to come,
+  and goes on at the slow pace: TheSportsDB has refused every lookup for a
+  whole session before, no pause will outlast that, and each one holds up
+  the stages of the pass that come after the sweep (and the status's
+  `refreshing` flag with them) for another half minute. Teams that did get
+  their answer do not end the waiting, however many there are.
+  Until 2026-12-26 a team got one pause, and three teams still unanswered
+  ended the waiting. TheSportsDB was then measured shut for two minutes at a
+  time, so one pause bought next to nothing: in the Mac app 13 clubs were
+  recorded as missing, and two of them again on each of two restarts.
   Measured on a copy of a real database before this: 29 teams refused in
   a row, each recorded as a miss and off the map until a later sweep —
   the map kicks a sweep only for a team with **no** row.
@@ -5193,7 +5196,7 @@ async def find_team_stadium(
   roster. `should_stop` is asked **before each league** (ahead of the
   catalog request for its teams), **before each team** (ahead of the
   session read) and **straight after a rate-limit pause** (ahead of the
-  second resolve). So a save waits for at most the team in hand: one
+  next question). So a save waits for at most the team in hand: one
   30-second pause or one 5-second pace, plus the request in flight. On
   leaving the sweep logs `refresh_competition_stadiums: the followed set
   changed — leaving the rest of the sweep to the next pass`, once, and
@@ -6527,11 +6530,9 @@ would have reached new teams only.
 - **No answer changes nothing.** A lookup TheSportsDB refused leaves the
   pin where it is, and so does a geocoder that could not be asked
   (`geocode.unanswered` counts its failures, because `None` alone could mean
-  either). The re-check pauses
-  (`_TSDB_RATE_LIMIT_PAUSE_SECONDS`, 30) and asks again, up to
-  `_TSDB_RECHECK_MAX_PAUSES` (5) times for one team — TheSportsDB was
-  measured shut for two minutes at a time — and then leaves the rest to a
-  later sweep.
+  either). The re-check waits a refusal out the way the sweep does
+  (`_waited_out`), and after a team that never got an answer it leaves the
+  rest to a later sweep: it has nothing to record.
 - The re-check runs **after** the sweep's leagues, at the throttled pace of
   5 seconds, and asks `should_stop` before each team and after each pause.
   A team missing from the map never waits behind one that is already on it.
