@@ -1426,6 +1426,106 @@ async def test_recheck_asks_only_about_pins_the_fixtures_contradict(
     assert await _stadiums(db) == before
 
 
+# What a search for a ground's name saves: the public map's seven decimals.
+BY_NAME = (47.2470138, -122.3264913)
+
+
+def _pin_found_by_name(venue: str = "Lumen Park, Port Ember") -> StadiumORM:
+    pin = _saved_pin(SOUNDERS, venue)
+    pin.lat, pin.lon = BY_NAME
+    return pin
+
+
+async def test_recheck_keeps_a_pin_the_search_still_puts_there(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """One request to the map settles it: TheSportsDB is not asked, and the
+    sweep does not slow down for it."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.places = {"Lumen Park, Port Ember": (BY_NAME[0] + 0.001, BY_NAME[1])}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _pin_found_by_name())
+    before = (await _stadiums(db))["espn:soccer:9726"]
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    after = (await _stadiums(db))["espn:soccer:9726"]
+    assert after.pop("fetched_at") > before.pop("fetched_at")
+    assert after == before
+    assert (tsdb.searches, tsdb.sleeps) == ([], [])
+
+    # Asked about once, not on every sweep.
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    assert tsdb.geocoded == ["Lumen Park, Port Ember"]
+
+
+@pytest.mark.parametrize("found", [None, OTHER_TOWN])
+async def test_recheck_moves_a_pin_the_search_no_longer_puts_there(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb, found: tuple[float, float] | None
+) -> None:
+    """The live fault: SC Rheindorf Altach at a betting shop named after its
+    ground, 364 km away.  Name and fixtures agree, so nothing doubted it."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Lumen Park", idVenue="5001")}
+    tsdb.places = {"Lumen Park, Port Ember": found}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _pin_found_by_name())
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert row["venue"] == "Lumen Park, Sound County"
+    assert (row["lat"], row["lon"]) == pytest.approx(TSDB_COORDS)
+    assert row["capacity"] == 6500
+
+
+async def test_recheck_takes_a_pin_off_when_its_ground_is_found_nowhere(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live fault: Athletico-PR at a street 1,500 km away.  The record
+    names the same ground, which used to be enough for the pin to stay."""
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Lumen Park")}
+    tsdb.places = {"Lumen Park, Port Ember": None, "Lumen Park, Sound County": None}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _pin_found_by_name())
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["venue"], row["lat"], row["resolved"]) == (None, None, True)
+
+
+async def test_recheck_leaves_a_pin_alone_when_the_geocoder_gives_no_answer(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outage finds no ground either, and must not empty the map."""
+    answered = geocode.geocode_venue
+
+    async def fail(venue: str, *, countries: tuple[str, ...] = ()) -> None:
+        geocode._unanswered += 1
+
+    monkeypatch.setattr(geocode, "geocode_venue", fail)
+    tsdb.fields = {"mls": [SOUNDERS]}
+    tsdb.records = {SOUNDERS.name: _record(SOUNDERS.name, "Lumen Park")}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", SOUNDERS.name, "Lumen Park")
+    await _seed_stadium(db, _pin_found_by_name())
+    before = await _stadiums(db)
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    assert await _stadiums(db) == before
+
+    # A later sweep still asks.
+    monkeypatch.setattr(geocode, "geocode_venue", answered)
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+    row = (await _stadiums(db))["espn:soccer:9726"]
+    assert (row["lat"], row["lon"]) == GEOCODED
+
+
 async def test_recheck_comes_after_the_teams_missing_from_the_map(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:

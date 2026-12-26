@@ -432,14 +432,18 @@ def _namesake_handler(request: httpx.Request) -> httpx.Response:
     )
 
 
-async def _save_ground(db: async_sessionmaker[AsyncSession], venue: str) -> None:
+async def _save_ground(
+    db: async_sessionmaker[AsyncSession],
+    venue: str,
+    coords: tuple[float, float] = AREA_CENTROID,
+) -> None:
     async with db() as session:
         await repository.set_team_location(
             session,
             TEAM_ID,
             venue,
-            AREA_CENTROID[0],
-            AREA_CENTROID[1],
+            coords[0],
+            coords[1],
             capacity=1000,
             location="Jonava, Lithuania",
         )
@@ -533,3 +537,81 @@ async def test_followed_team_keeps_a_ground_its_fixtures_agree_with(
 
     assert (await _team_row(db)).home_venue == f"{REAL_VENUE}, {COARSE_AREA}"
     assert (searched, geocoded) == ([], [])
+
+
+# Where a search for a ground's name saves it: the public map's seven decimals.
+BY_NAME = (50.7352001, -1.8384002)
+BY_NAME_ELSEWHERE = (51.2470138, -1.3264913)
+
+
+async def test_followed_team_keeps_a_pin_the_search_still_puts_there(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("one request to the map settles it")
+
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, REAL_VENUE, BY_NAME)
+
+    await scheduler_refresh.refresh_locations()
+
+    row = await _team_row(db)
+    assert (row.venue_lat, row.venue_lon, row.venue_capacity) == (*BY_NAME, 1000)
+
+    # Checked under these rules: the next pass asks nothing.
+    await scheduler_refresh.refresh_locations()
+    assert geocoded == [REAL_VENUE]
+
+
+async def test_followed_team_moves_from_where_the_search_no_longer_ends(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fixtures agree with the name, so nothing else would doubt it."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "searchteams.php" in request.url.path:
+            team = {"strTeam": TEAM_NAME, "strStadium": REAL_VENUE, "idVenue": "4242"}
+            return httpx.Response(200, json={"teams": [team]})
+        return httpx.Response(200, json={"venues": [{"strMap": "50.735278, -1.838333"}]})
+
+    install_tsdb_handler(monkeypatch, handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, REAL_VENUE, BY_NAME_ELSEWHERE)
+
+    await scheduler_refresh.refresh_locations()
+
+    row = await _team_row(db)
+    assert (row.venue_lat, row.venue_lon) == (50.73528, -1.83833)
+
+
+async def test_followed_team_keeps_its_pin_while_the_geocoder_is_out(
+    db: async_sessionmaker[AsyncSession],
+    refresh_jobs: None,
+    geocoded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail(venue: str, *, countries: tuple[str, ...] = ()) -> None:
+        geocode._unanswered += 1
+
+    answered = geocode.geocode_venue
+    monkeypatch.setattr(geocode, "geocode_venue", fail)
+    install_tsdb_handler(monkeypatch, _area_only_handler)
+    await _seed_team(db, home_venue=REAL_VENUE)
+    await _save_ground(db, REAL_VENUE, BY_NAME_ELSEWHERE)
+
+    await scheduler_refresh.refresh_locations()
+    row = await _team_row(db)
+    assert (row.venue_lat, row.venue_lon) == BY_NAME_ELSEWHERE
+
+    # The next pass still asks.
+    monkeypatch.setattr(geocode, "geocode_venue", answered)
+    await scheduler_refresh.refresh_locations()
+    row = await _team_row(db)
+    assert (row.venue_lat, row.venue_lon) == VENUE_COORDS

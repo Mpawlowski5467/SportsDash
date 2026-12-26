@@ -227,14 +227,27 @@ async def list_teams_with_location(session: AsyncSession) -> list[TeamORM]:
 
 
 async def list_located_stadiums(session: AsyncSession) -> list[StadiumORM]:
-    """Every cached stadium that resolved to coordinates (for the venue index)."""
-    stmt = (
-        select(StadiumORM)
-        .where(StadiumORM.lat.is_not(None), StadiumORM.lon.is_not(None))
-        .order_by(StadiumORM.key)
-    )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    """Every cached stadium that resolved to coordinates (for the venue index).
+
+    A row an older build left under the league-blind key is left out once the
+    team has a row of its own (:func:`find_team_stadium`): that one may have
+    been corrected since, or taken off the map.
+    """
+    rows = (await session.execute(select(StadiumORM).order_by(StadiumORM.key))).scalars().all()
+    own = {_legacy_identity(row) for row in rows if row.key.count(":") > 1}
+    return [
+        row
+        for row in rows
+        if row.lat is not None
+        and row.lon is not None
+        and (row.key.count(":") > 1 or _legacy_identity(row) not in own)
+    ]
+
+
+def _legacy_identity(row: StadiumORM) -> tuple[str, str, str]:
+    """What an old stadium row and the team's own row have in common."""
+    provider, _, rest = row.key.partition(":")
+    return provider, rest.rpartition(":")[2], (row.team_name or "").strip().casefold()
 
 
 def stadium_key(league: domain.League | LeagueORM, team_provider_key: str) -> str:

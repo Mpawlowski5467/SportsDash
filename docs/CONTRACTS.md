@@ -6471,23 +6471,41 @@ would have reached new teams only.
 - **Whole-league teams** (`stadium_cache._recheck_saved_grounds`): a row is
   doubtful when it was fetched before this version first ran on this
   database (`repository.start_matching_rules`, `app_meta`
-  `stadium_match_version`) **and** `venue_coords.contradicted` says the
-  team's stored home fixtures speak against it: they name another ground,
-  or the saved name is only a part of theirs. The second is how a pin in
-  the middle of a town is found ("Sandefjord", for the club that plays at
-  Sandefjord Arena, 8.6 km away). Each is resolved once more and stored
-  again, so `fetched_at` takes it out of the doubtful set for good.
+  `stadium_match_version`) **and** either
+  - `venue_coords.contradicted` says the team's stored home fixtures speak
+    against it: they name another ground, or the saved name is only a part
+    of theirs. The second is how a pin in the middle of a town is found
+    ("Sandefjord", for the club that plays at Sandefjord Arena, 8.6 km
+    away); or
+  - its position came from a search for the ground's name (version 2). That
+    search used to take any place: SC Rheindorf Altach stood at a betting
+    shop 364 km away, under a name its fixtures agree with. Nothing records
+    where a position came from, but `stadiums.found_by_name` can tell: the
+    public map gives seven decimals, a record's position is kept to five.
+
+  Each is stored again once it is judged, so `fetched_at` takes it out of
+  the doubtful set for good.
+- **A pin found by name is first looked for again on the map**
+  (`still_found_there`): when the search still ends within
+  `_SAME_GROUND_KM` of it and the fixtures do not contradict it, it stands,
+  for one request and no word to TheSportsDB. Only the others are resolved
+  once more.
 - **Followed teams** (`refresh._recheck_team_grounds`, called by
   `refresh_locations`): the same comparison over the team rows, which carry
   no date, so the pass is repeated until one gets an answer for every
   doubtful team and finds a home fixture for every located one; then
   `app_meta` `team_ground_match_version` closes it.
-- The answer moves the pin, or keeps it with its own coordinates and facts
-  when it has the very same ground name. When nothing can be located,
+- One function gives the verdict for both jobs (`stadium_cache.pin_stands`).
+  The answer moves the pin, or keeps it with its own coordinates and facts
+  when it has the very same ground name; a pin found by name gives way to
+  any location. When nothing can be located,
   `stadiums.saved_ground_stands` decides: a pin whose facts came from a
-  record no longer accepted is taken off the map.
+  record no longer accepted is taken off the map, and so is one found by
+  name that the search does not find there any more.
 - **No answer changes nothing.** A lookup TheSportsDB refused leaves the
-  pin where it is. The re-check pauses
+  pin where it is, and so does a geocoder that could not be asked
+  (`geocode.unanswered` counts its failures, because `None` alone could mean
+  either). The re-check pauses
   (`_TSDB_RATE_LIMIT_PAUSE_SECONDS`, 30) and asks again, up to
   `_TSDB_RECHECK_MAX_PAUSES` (5) times for one team — TheSportsDB was
   measured shut for two minutes at a time — and then leaves the rest to a
@@ -6496,8 +6514,22 @@ would have reached new teams only.
   5 seconds, and asks `should_stop` before each team and after each pause.
   A team missing from the map never waits behind one that is already on it.
 
+- **Half an answer is none.** When the search is answered and the ground's
+  own record (`lookupvenue.php`, with the position) is refused, the facts
+  found are returned but `lookup_settled` stays `False`, so the lookup is
+  asked again. It used to be kept for the life of the process.
+- **An old row stops placing games** once its team has a row of its own:
+  `repository.list_located_stadiums` leaves it out of the venue index. The
+  row itself stays for an older build.
+
 ### Known limits
 
+- A pin found by name is not asked about when the search still ends there,
+  so one at another town's ground of the same name stays.
+- An old row whose club is in none of today's leagues (relegated since) is
+  not checked either, and still places games by its ground's name.
+- A national team's saved pin is not checked: its "home" fixtures are at a
+  host's stadium, and there is nothing else to judge it by.
 - A club with no stored home fixture cannot be checked beyond sport and
   country. Its pin is judged once it has one.
 - A result under the club's own name that is really another club's, more

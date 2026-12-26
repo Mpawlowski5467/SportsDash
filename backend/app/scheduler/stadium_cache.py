@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 
@@ -294,14 +294,61 @@ async def _tsdb_answered(league: domain.League, team: espn_catalog.CatalogTeam) 
     return stadiums.lookup_settled(team.name, sport=sport, country=country)
 
 
+@dataclass(frozen=True)
+class StadiumPin:
+    """A saved ground, as the re-check of either job looks at it."""
+
+    venue: str | None
+    lat: float
+    lon: float
+    capacity: int | None
+    location: str | None
+
+    @property
+    def found_by_name(self) -> bool:
+        return stadiums.found_by_name(self.lat, self.lon)
+
+
+async def still_found_there(pin: StadiumPin, country: str | None) -> bool:
+    """Whether a search for a saved ground's name still ends where its pin is."""
+    found = await geocode_club_venue(pin.venue or "", country)
+    return (
+        found is not None and venue_coords.km_between(found, (pin.lat, pin.lon)) <= _SAME_GROUND_KM
+    )
+
+
+async def pin_stands(
+    pin: StadiumPin,
+    location: domain.TeamLocation | None,
+    hit: domain.TeamLocation | None,
+    country: str | None,
+) -> bool:
+    """Whether a doubtful pin stays, given what the team resolves to today.
+
+    ``hit`` is TheSportsDB's answer, on which ``location`` rests.  A pin a
+    record gave stays where the same ground is found again: its own
+    coordinates beat ones geocoded anew.  One found by name gives way to any
+    location, and without one has to be found there still.
+    """
+    if location is not None and location.lat is not None:
+        return not pin.found_by_name and (
+            venue_coords.ground_name(location.venue) == venue_coords.ground_name(pin.venue)
+        )
+    return stadiums.saved_ground_stands(
+        hit, venue=pin.venue, location=pin.location, capacity=pin.capacity
+    ) and (not pin.found_by_name or await still_found_there(pin, country))
+
+
 async def _doubtful_ground(
     league: domain.League, team: espn_catalog.CatalogTeam, matched_since: datetime
-) -> StadiumORM | None:
-    """The team's saved pin, if it needs asking about again.
+) -> tuple[StadiumORM, StadiumPin, bool] | None:
+    """The team's saved row and pin, if they need asking about again.
 
-    That is one saved under older matching rules while the team's own home
-    fixtures name another ground.  A doubt, not a verdict: a new sponsor's
-    name looks the same as a namesake's ground.
+    That is a pin saved under older matching rules while the team's own home
+    fixtures name another ground — the flag, and a doubt, not a verdict: a
+    new sponsor's name looks the same as a namesake's ground — or one that
+    came from a search for the ground's name, which older rules let end at a
+    street, a town or a demolished ground.
     """
     async with session_scope() as session:
         cached = await repository.find_team_stadium(session, league, team.provider_key, team.name)
@@ -313,18 +360,19 @@ async def _doubtful_ground(
         ):
             return None
         own_venues = await repository.most_common_home_venues_by_name(session, league.id, team.name)
-    return cached if venue_coords.contradicted(cached.venue, own_venues) else None
+    pin = StadiumPin(
+        venue=cached.venue,
+        lat=cached.lat,
+        lon=cached.lon,
+        capacity=cached.capacity,
+        location=cached.location,
+    )
+    contradicted = venue_coords.contradicted(pin.venue, own_venues)
+    return (cached, pin, contradicted) if contradicted or pin.found_by_name else None
 
 
-async def _recheck_saved_ground(
-    league: domain.League, team: espn_catalog.CatalogTeam, cached: StadiumORM
-) -> domain.TeamLocation | None:
-    """What should stand where a doubtful pin is; its own facts when it is right.
-
-    Called once TheSportsDB has answered for the team.  ``None`` takes the
-    pin off the map.
-    """
-    saved = domain.TeamLocation(
+def _saved_location(cached: StadiumORM) -> domain.TeamLocation:
+    return domain.TeamLocation(
         venue=cached.venue,
         lat=cached.lat,
         lon=cached.lon,
@@ -334,34 +382,29 @@ async def _recheck_saved_ground(
         location=cached.location,
         surface=cached.surface,
     )
+
+
+async def _recheck_saved_ground(
+    league: domain.League, team: espn_catalog.CatalogTeam, cached: StadiumORM, pin: StadiumPin
+) -> domain.TeamLocation | None:
+    """What should stand where a doubtful pin is; its own facts when it is right.
+
+    Called once TheSportsDB has answered for the team.  ``None`` takes the
+    pin off the map.
+    """
+    country = espn_catalog.league_country_code(league)
     location = await _resolve_competition_stadium(league, team)
-    if location is not None and location.lat is not None:
-        if venue_coords.ground_name(location.venue) == venue_coords.ground_name(cached.venue):
-            return saved  # with its own coordinates, not ones geocoded anew
-        logger.info(
-            "refresh_competition_stadiums: %s was pinned at %r — moved to %r",
-            team.name,
-            cached.venue,
-            location.venue,
-        )
-        return location
     # Settled, so this reads the lookup cache.
-    hit = await stadiums.lookup_stadium(
-        team.name,
-        sport=league.sport.value,
-        country=espn_catalog.league_country_code(league),
-    )
-    if stadiums.saved_ground_stands(
-        hit, venue=cached.venue, location=cached.location, capacity=cached.capacity
-    ):
-        return saved
+    hit = await stadiums.lookup_stadium(team.name, sport=league.sport.value, country=country)
+    if await pin_stands(pin, location, hit, country):
+        return _saved_location(cached)
     logger.info(
-        "refresh_competition_stadiums: %s was pinned at %r, another club's ground — "
-        "taken off the map",
+        "refresh_competition_stadiums: %s was pinned at %r — moved to %r",
         team.name,
-        cached.venue,
+        pin.venue,
+        location.venue if location else None,
     )
-    return None
+    return location
 
 
 async def _store_stadium(
@@ -395,22 +438,31 @@ async def _recheck_saved_grounds(
     A resolved coordinate is otherwise permanent, so a club once matched to a
     namesake would stay at the namesake's ground for good.  Each doubtful pin
     is asked about once: whatever is stored, the same facts included, carries
-    today's date and is not doubted again.
+    today's date and is not doubted again.  A pin its own fixtures agree with
+    needs no more than the search it came from, if that still ends there;
+    TheSportsDB is only asked about the others.
 
     Nothing here is urgent — every one of these teams is on the map — so it
     runs at the slow pace throughout and waits a refusal out.  A pin
     TheSportsDB still gives no answer about is left alone, with the rest, for
-    a later sweep.
+    a later sweep, and so is one the geocoder could not be asked about.
     """
     checked = 0
     for league, teams in fields:
+        country = espn_catalog.league_country_code(league)
         for team in teams:
             if stopping():
                 return
+            key = repository.stadium_key(league, team.provider_key)
             try:
-                cached = await _doubtful_ground(league, team, matched_since)
-                if cached is None:
+                doubtful = await _doubtful_ground(league, team, matched_since)
+                if doubtful is None:
                     continue
+                cached, pin, contradicted = doubtful
+                if not contradicted and await still_found_there(pin, country):
+                    await _store_stadium(key, team, _saved_location(cached))
+                    checked += 1
+                    continue  # the geocoder keeps its own pace
                 pauses = 0
                 while not await _tsdb_answered(league, team):
                     if pauses == _TSDB_RECHECK_MAX_PAUSES:
@@ -424,11 +476,17 @@ async def _recheck_saved_grounds(
                     await asyncio.sleep(_TSDB_RATE_LIMIT_PAUSE_SECONDS)
                     if stopping():
                         return
-                location = await _recheck_saved_ground(league, team, cached)
-                await _store_stadium(
-                    repository.stadium_key(league, team.provider_key), team, location
-                )
-                checked += 1
+                unanswered = geocode.unanswered()
+                location = await _recheck_saved_ground(league, team, cached, pin)
+                if geocode.unanswered() != unanswered:
+                    logger.info(
+                        "refresh_competition_stadiums: the geocoder gave no answer for %s — "
+                        "leaving its pin to a later sweep",
+                        team.name,
+                    )
+                else:
+                    await _store_stadium(key, team, location)
+                    checked += 1
             except Exception:
                 logger.exception(
                     "refresh_competition_stadiums: re-check failed for %s — skipping", team.name

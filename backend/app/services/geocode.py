@@ -66,6 +66,7 @@ _GROUND_KINDS: dict[str, frozenset[str]] = {
 _MIN_INTERVAL = 1.0
 _rate_lock = asyncio.Lock()
 _last_request_at = 0.0
+_unanswered = 0
 
 
 async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float, float] | None:
@@ -101,10 +102,22 @@ async def geocode(query: str, *, countries: tuple[str, ...] = ()) -> tuple[float
             response.raise_for_status()
             payload = response.json()
     except Exception:
+        global _unanswered
+        _unanswered += 1
         logger.exception("geocode: lookup failed for %r — returning None", query)
         return None
 
     return _ground_coords(payload, query)
+
+
+def unanswered() -> int:
+    """How many requests have failed since the process started.
+
+    ``None`` from a lookup means either "no such ground" or "could not be
+    asked".  A caller about to act on the first compares this before and
+    after: a change means the second.
+    """
+    return _unanswered
 
 
 def _venue_query_variants(venue: str) -> list[str]:
