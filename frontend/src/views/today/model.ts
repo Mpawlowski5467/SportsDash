@@ -454,7 +454,9 @@ export function lineScoreOf(
   const homeYetToBat = baseball && live && /^(top|mid)/i.test(game.period_label);
 
   const columns: LineScoreColumn[] = periods.map((period, index) => {
-    const current = live && index + 1 === game.period;
+    // Penalties are period 5, also where no extra time comes before them.
+    const number = period.label === "Pens" ? 5 : index + 1;
+    const current = live && number === game.period;
     return {
       label: period.label,
       away: period.away,

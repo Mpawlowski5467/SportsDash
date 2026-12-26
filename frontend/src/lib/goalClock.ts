@@ -49,11 +49,11 @@ export interface GoalClock {
  * so no goal is ever drawn earlier than it was scored. Extra time is drawn
  * only when it was played.
  */
-export function goalClock(goals: Goal[], periodCount: number): GoalClock {
+export function goalClock(goals: Goal[], extraTimePlayed: boolean): GoalClock {
   const minutes = goals
     .map((goal) => parseMinute(goal.minute))
     .filter((minute) => minute !== null);
-  const extraTime = periodCount > 2 || minutes.some(({ base }) => base > 90);
+  const extraTime = extraTimePlayed || minutes.some(({ base }) => base > 90);
 
   let shift = 0; // the added time drawn before this half
   const halves = (extraTime ? [...HALVES, ...EXTRA_TIME] : HALVES).map(

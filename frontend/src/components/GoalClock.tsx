@@ -24,7 +24,9 @@ export default function GoalClock({
 }) {
   const sides = goalsBySide(summary.goals, game);
   if (sides === null) return null;
-  const clock = goalClock(summary.goals, summary.periods.length);
+  // Not a count of the periods: a cup can go from 90 minutes to penalties.
+  const extraTime = summary.periods.some(({ label }) => label.startsWith("ET"));
+  const clock = goalClock(summary.goals, extraTime);
 
   return (
     <div>
