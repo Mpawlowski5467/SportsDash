@@ -67,6 +67,10 @@ _COMPETITION_THROTTLED_DELAY_SECONDS = 5.0
 # fruitless pauses the pass stops waiting and records what it gets, as it
 # always did.
 _TSDB_MAX_FRUITLESS_PAUSES = 3
+# The re-check of saved grounds comes last and has no fallback to record, so
+# it waits a refusal out instead: this many pauses for one team.  Measured
+# 2026-12-26: refused at 13:23:23, still 91 s later, answered after 121 s.
+_TSDB_RECHECK_MAX_PAUSES = 5
 
 # Single-flight guard for refresh_competition_stadiums.  It is reachable from
 # THREE callers (startup daily_refresh, the daily cron, and the on-demand

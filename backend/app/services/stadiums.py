@@ -41,12 +41,19 @@ from dataclasses import dataclass
 
 from app.models.domain import TeamLocation
 from app.services import tsdb_client
+from app.services.club_countries import club_countries
+from app.services.venue_coords import normalize, same_ground
 
 logger = logging.getLogger(__name__)
 
 # Base URL, sport-label map, coercion helpers, the shared HTTP client and
 # the process-wide pacing gate all live in services.tsdb_client.
 _SPORT_LABEL = tsdb_client.SPORT_LABEL
+
+# Bump whenever the rule for accepting a search result changes.  The refresh
+# jobs compare it with the version the saved grounds were matched under and
+# ask again about the ones that look wrong (see :func:`saved_ground_stands`).
+MATCH_VERSION = 1
 
 # In-process cache: a resolved (or definitively-missed) lookup is reused for
 # the life of the process.  A definitive miss (the search succeeded, nothing
@@ -55,6 +62,8 @@ _SPORT_LABEL = tsdb_client.SPORT_LABEL
 # is deliberately NOT cached, so one bad refresh can't permanently strand a
 # real club (the off-season map bug).
 _cache: dict[str, TeamLocation | None] = {}
+# Keys of the hits whose record carries the very name that was searched for.
+_exact: set[str] = set()
 # Separate cache for the club "About" lookup (description + founded year),
 # which reads the same ``searchteams.php`` hit but returns different facts.
 _info_cache: dict[str, "TeamInfo | None"] = {}
@@ -71,18 +80,24 @@ class TeamInfo:
     venue_description: str | None = None
 
 
-def _cache_key(name: str, sport: str | None) -> str:
-    """The key both lookup caches file a (trimmed) team name + sport under."""
-    return f"{name.casefold()}|{(sport or '').casefold()}"
+def _cache_key(name: str, sport: str | None, country: str | None) -> str:
+    """The key both lookup caches file a (trimmed) name + sport + country under."""
+    key = f"{name.casefold()}|{(sport or '').casefold()}"
+    return f"{key}|{country.casefold()}" if country else key
 
 
-async def lookup_stadium(team_name: str, *, sport: str | None = None) -> TeamLocation | None:
+async def lookup_stadium(
+    team_name: str, *, sport: str | None = None, country: str | None = None
+) -> TeamLocation | None:
     """Resolve a team's home stadium (+ facts) by name; ``None`` on miss.
 
     Searches TheSportsDB for ``team_name``, rejects a club of another
-    ``sport`` (when given) as a miss, and enriches the best match with the
-    venue record's photo and coordinates.  Cached per ``(name, sport)`` and never raises: any
-    failure is logged and returns ``None``.  Returns a partial
+    ``sport`` or one from outside the league's ``country`` (each when given)
+    as a miss, and enriches the best match with the venue record's photo and
+    coordinates.  ``country`` is ESPN's league-code prefix, as
+    ``espn_catalog.league_country_code`` returns it.  Cached per ``(name,
+    sport, country)`` and never raises: any failure is logged and returns
+    ``None``.  Returns a partial
     :class:`TeamLocation` (e.g. venue + capacity, no coords) when only some
     facts are available — the caller geocodes a coord-less venue.
     """
@@ -90,11 +105,12 @@ async def lookup_stadium(team_name: str, *, sport: str | None = None) -> TeamLoc
     if not name:
         return None
 
-    cache_key = _cache_key(name, sport)
+    cache_key = _cache_key(name, sport, country)
     if cache_key in _cache:
         return _cache[cache_key]
 
-    ok, team = await _search_team(name, sport)
+    _exact.discard(cache_key)  # it describes the cached hit, and there is none
+    ok, team = await _search_team(name, sport, country)
     if not ok:
         # Transient fetch failure — leave it UNcached so the next refresh
         # retries instead of permanently returning None for a real club.
@@ -106,10 +122,25 @@ async def lookup_stadium(team_name: str, *, sport: str | None = None) -> TeamLoc
 
     location = await _build_location(team)
     _cache[cache_key] = location
+    if _carries_name(team, name):
+        _exact.add(cache_key)
     return location
 
 
-def lookup_settled(team_name: str, *, sport: str | None = None) -> bool:
+def matched_by_name(
+    team_name: str, *, sport: str | None = None, country: str | None = None
+) -> bool:
+    """Whether the hit :func:`lookup_stadium` returned is under this very name.
+
+    The search is loose: "Seattle Sounders FC" finds the club's reserve side
+    in Tacoma, "St. Louis CITY SC" finds Louisville City.  Such a hit has the
+    right sport and country and is still another team, so a caller that knows
+    where the team really plays should check it.  Reads the cache only.
+    """
+    return _cache_key((team_name or "").strip(), sport, country) in _exact
+
+
+def lookup_settled(team_name: str, *, sport: str | None = None, country: str | None = None) -> bool:
     """Whether :func:`lookup_stadium` has a final answer for this team.
 
     ``None`` from a lookup means either "TheSportsDB has no such team" or
@@ -125,17 +156,19 @@ def lookup_settled(team_name: str, *, sport: str | None = None) -> bool:
     name = (team_name or "").strip()
     if not name:
         return True
-    return _cache_key(name, sport) in _cache
+    return _cache_key(name, sport, country) in _cache
 
 
-async def lookup_team_info(team_name: str, *, sport: str | None = None) -> TeamInfo | None:
+async def lookup_team_info(
+    team_name: str, *, sport: str | None = None, country: str | None = None
+) -> TeamInfo | None:
     """Resolve a club's "About" facts (description + founded + venue prose).
 
     Reads the same ``searchteams.php`` hit as :func:`lookup_stadium` —
     ``strDescriptionEN`` and ``intFormedYear`` — and, when the hit carries an
     ``idVenue``, the venue record's ``strStadiumDescription`` (one extra
-    paced ``lookupvenue.php`` call).  Cached per ``(name, sport)`` and never
-    raises: any failure or a hit with none of the three facts returns
+    paced ``lookupvenue.php`` call).  Cached per ``(name, sport, country)``
+    and never raises: any failure or a hit with none of the three facts returns
     ``None`` so the caller can fall back to another source (e.g. Wikipedia).
     A failed venue lookup degrades to a missing ``venue_description`` only —
     the club facts that did resolve are still returned (and cached), exactly
@@ -145,11 +178,11 @@ async def lookup_team_info(team_name: str, *, sport: str | None = None) -> TeamI
     if not name:
         return None
 
-    cache_key = _cache_key(name, sport)
+    cache_key = _cache_key(name, sport, country)
     if cache_key in _info_cache:
         return _info_cache[cache_key]
 
-    ok, team = await _search_team(name, sport)
+    ok, team = await _search_team(name, sport, country)
     if not ok:
         # Transient fetch failure — don't cache, so the next refresh retries.
         return None
@@ -169,8 +202,10 @@ async def lookup_team_info(team_name: str, *, sport: str | None = None) -> TeamI
     return info
 
 
-async def _search_team(name: str, sport: str | None) -> tuple[bool, dict | None]:
-    """Fetch ``searchteams.php`` and pick the best match for name + sport.
+async def _search_team(
+    name: str, sport: str | None, country: str | None
+) -> tuple[bool, dict | None]:
+    """Fetch ``searchteams.php`` and pick the best match for name + sport + country.
 
     Returns ``(ok, team)``:
 
@@ -192,23 +227,36 @@ async def _search_team(name: str, sport: str | None) -> tuple[bool, dict | None]
         return True, None
 
     candidates = [team for team in teams if isinstance(team, dict)]
+    # A club of another sport, or from outside the league's country, is a
+    # miss, never a fallback: the free key returns ONE search result, so an
+    # ambiguous name (Rangers, Deportivo) can hand back only a namesake — and
+    # its stadium.
     label = _SPORT_LABEL.get((sport or "").casefold())
     if label is not None:
-        # A club of another sport is a miss, never a fallback: the free key
-        # returns ONE search result, so an ambiguous name (Rangers, Giants)
-        # can hand back only the wrong sport's club — and its stadium.  A
-        # hit with no sport at all isn't a mismatch, so it can still serve.
-        folded_label = label.casefold()
-        sport_matches = [
-            team
-            for team in candidates
-            if (_clean(team.get("strSport")) or "").casefold() == folded_label
-        ]
-        candidates = sport_matches or [
-            team for team in candidates if not _clean(team.get("strSport"))
-        ]
+        candidates = _of_kind(candidates, "strSport", (label,))
+    countries = club_countries(country)
+    if countries is not None:
+        candidates = _of_kind(candidates, "strCountry", countries.names)
 
     return True, _best_match(candidates, name)
+
+
+def _carries_name(team: dict, name: str) -> bool:
+    """Whether a record's name, or one of its listed alternatives, is ``name``."""
+    known = [_clean(team.get("strTeam"))]
+    known += (_clean(team.get("strTeamAlternate")) or "").split(",")
+    return normalize(name) in {normalize(value) for value in known}
+
+
+def _of_kind(candidates: list[dict], field: str, accepted: tuple[str, ...]) -> list[dict]:
+    """The candidates whose ``field`` is one of ``accepted``.
+
+    Without any, the ones that leave the field blank: a hit that does not say
+    isn't a mismatch, so it can still serve.
+    """
+    wanted = {normalize(value) for value in accepted}
+    matches = [team for team in candidates if normalize(_clean(team.get(field))) in wanted]
+    return matches or [team for team in candidates if not _clean(team.get(field))]
 
 
 def _best_match(candidates: list[dict], name: str) -> dict | None:
@@ -345,6 +393,25 @@ def is_area_only_venue(venue: str | None, location: str | None) -> bool:
     if not venue or not location:
         return False
     return venue.strip().casefold() == location.strip().casefold()
+
+
+def saved_ground_stands(
+    hit: TeamLocation | None, *, venue: str | None, location: str | None, capacity: int | None
+) -> bool:
+    """Whether a saved pin may stay when nothing better could be located.
+
+    ``hit`` is today's settled answer for the team; ``venue``, ``location``
+    and ``capacity`` are what was saved.  The pin stays when the answer is
+    the same ground or at least the same place, or when it never came from
+    TheSportsDB at all (a bare venue name, geocoded from the team's own
+    fixtures, has neither a location nor a capacity).  Otherwise it was saved
+    from a record the rules no longer accept: another club's.
+    """
+    if hit is None:
+        return location is None and capacity is None
+    if same_ground(hit.venue, venue):
+        return True
+    return location is not None and hit.location == location
 
 
 # ---------------------------------------------------------------------------

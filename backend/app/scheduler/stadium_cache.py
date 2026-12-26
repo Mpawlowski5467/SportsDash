@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from app.config import get_settings
 from app.db import session_scope
 from app.models import domain
+from app.models.orm import StadiumORM
 from app.providers import espn_catalog
 from app.services import (
     geocode,
@@ -23,6 +24,7 @@ from app.services import (
     venue_coords,
     wc_venues,
 )
+from app.services.club_countries import club_countries
 from app.timeutil import ensure_utc, utcnow
 
 from app.scheduler.common import (
@@ -34,6 +36,7 @@ from app.scheduler.common import (
     _STADIUM_MISS_RETRY,
     _TSDB_MAX_FRUITLESS_PAUSES,
     _TSDB_RATE_LIMIT_PAUSE_SECONDS,
+    _TSDB_RECHECK_MAX_PAUSES,
     _competition_stadiums_lock,
     _league_from_row,
 )
@@ -93,6 +96,77 @@ async def all_follow_all_leagues() -> list[domain.League]:
     return leagues
 
 
+def fixtures_name_home(league: domain.League) -> bool:
+    """Whether a team's home fixtures are played at its own ground.
+
+    Not in a national-team competition: a tournament's "home" side is at
+    whichever host stadium the draw gave it.
+    """
+    catalog_league = espn_catalog.get_catalog_league(league.id)
+    return catalog_league is None or not catalog_league.national
+
+
+async def geocode_club_venue(venue: str, country: str | None) -> tuple[float, float] | None:
+    """Geocode a club's ground inside its league's country, when that is known."""
+    countries = club_countries(country)
+    return await geocode.geocode_venue(venue, countries=countries.iso_codes if countries else ())
+
+
+# Two names located this close are one ground: a sponsor's name and the old one
+# land within 0.2 km of each other, a club's second team 0.7 km away.
+_SAME_GROUND_KM = 0.5
+# A record under the club's own name is right about the town.  When its ground
+# and the fixtures' are farther apart than this, the geocoder has found another
+# town's ground of that name ("Beira-Rio" is not only in Porto Alegre).
+_SAME_TOWN_KM = 25.0
+
+
+async def lookup_club_ground(
+    team_name: str, *, sport: str, country: str | None, own_venues: list[str]
+) -> domain.TeamLocation | None:
+    """TheSportsDB's record of a club's ground, checked against the club's own.
+
+    ``own_venues`` is where the club is known to play: the provider's venue,
+    or the one its stored home fixtures name (each of them, on a tie).  The
+    search is loose and returns one result, which can be the club's reserve or
+    women's side or a different club, sometimes one of the very same name.  So
+    when it names none of them, its ground and the first of them are located,
+    and unless they turn out to be one place the record is dropped, capacity
+    and photo included, and the club's own venue is used.  A record that
+    cannot be judged (nothing known to compare with, or a venue that cannot be
+    located) is returned as it is.
+    """
+    hit = await stadiums.lookup_stadium(team_name, sport=sport, country=country)
+    if (
+        hit is None
+        or hit.venue is None
+        or not own_venues
+        or any(venue_coords.same_ground(hit.venue, venue) for venue in own_venues)
+    ):
+        return hit
+    own_venue = own_venues[0]
+    own = await geocode_club_venue(own_venue, country)
+    if own is None:
+        return hit
+    theirs: tuple[float, float] | None
+    if hit.lat is not None and hit.lon is not None:
+        theirs = (hit.lat, hit.lon)
+    else:
+        theirs = await geocode_club_venue(hit.venue, country)
+    if theirs is not None:
+        apart = venue_coords.km_between(own, theirs)
+        by_name = stadiums.matched_by_name(team_name, sport=sport, country=country)
+        if apart <= _SAME_GROUND_KM or (by_name and apart > _SAME_TOWN_KM):
+            return replace(hit, lat=theirs[0], lon=theirs[1])
+    logger.info(
+        "stadiums: the record found for %s is at %r, but it plays at %r — using that",
+        team_name,
+        hit.venue,
+        own_venue,
+    )
+    return domain.TeamLocation(venue=own_venue, lat=own[0], lon=own[1])
+
+
 async def _resolve_competition_stadium(
     league: domain.League, team: espn_catalog.CatalogTeam
 ) -> domain.TeamLocation | None:
@@ -116,7 +190,7 @@ async def _resolve_competition_stadium(
     photo — is not taken at the first refusal of a rate-limited provider.
 
     A competition team has no ``TeamORM`` row, so the id-keyed
-    ``most_common_home_venue`` used by followed teams cannot see it — hence
+    ``most_common_home_venues`` used by followed teams cannot see it — hence
     the by-name query, which is the whole reason these sides used to drop
     off the map instead of falling back like everyone else.
 
@@ -126,9 +200,30 @@ async def _resolve_competition_stadium(
     here as a miss and stays off the map rather than pinning at the region's
     centroid.
     """
+    country = espn_catalog.league_country_code(league)
+    # Where its own home fixtures say it plays: the check on the record found,
+    # and the fallback without one — the same a followed team gets, reached by
+    # name because there is no team id to key on.
+    own_venues: list[str] = []
+    try:
+        async with session_scope() as session:
+            own_venues = await repository.most_common_home_venues_by_name(
+                session, league.id, team.name
+            )
+    except Exception:
+        logger.exception(
+            "refresh_competition_stadiums: stored-venue lookup failed for %s — continuing",
+            team.name,
+        )
+
     enrichment: domain.TeamLocation | None = None
     try:
-        enrichment = await stadiums.lookup_stadium(team.name, sport=league.sport.value)
+        enrichment = await lookup_club_ground(
+            team.name,
+            sport=league.sport.value,
+            country=country,
+            own_venues=own_venues if fixtures_name_home(league) else [],
+        )
     except Exception:
         logger.exception(
             "refresh_competition_stadiums: enrichment failed for %s — continuing",
@@ -139,25 +234,13 @@ async def _resolve_competition_stadium(
         return enrichment
 
     venue = enrichment.venue if enrichment is not None else None
-    if not venue:
-        # The provider does not know this side's ground, but its own stored
-        # home fixtures usually name it — the same fallback a followed team
-        # gets, reached by name because there is no team id to key on.
-        try:
-            async with session_scope() as session:
-                venue = await repository.most_common_home_venue_by_name(
-                    session, league.id, team.name
-                )
-        except Exception:
-            logger.exception(
-                "refresh_competition_stadiums: stored-venue lookup failed for %s — continuing",
-                team.name,
-            )
+    if not venue and own_venues:
+        venue = own_venues[0]
     if not venue:
         return None
 
     try:
-        coords = await geocode.geocode_venue(venue)
+        coords = await geocode_club_venue(venue, country)
     except Exception:
         logger.exception("refresh_competition_stadiums: geocode failed for %r — skipping", venue)
         return None
@@ -180,14 +263,164 @@ async def _tsdb_answered(league: domain.League, team: espn_catalog.CatalogTeam) 
     the request again.  Never raises.
     """
     sport = league.sport.value
+    country = espn_catalog.league_country_code(league)
     try:
-        await stadiums.lookup_stadium(team.name, sport=sport)
+        await stadiums.lookup_stadium(team.name, sport=sport, country=country)
     except Exception:
         logger.exception(
             "refresh_competition_stadiums: enrichment failed for %s — continuing",
             team.name,
         )
-    return stadiums.lookup_settled(team.name, sport=sport)
+    return stadiums.lookup_settled(team.name, sport=sport, country=country)
+
+
+# ``app_meta`` key: the ``stadiums.MATCH_VERSION`` in force and when it first
+# ran here (``repository.matching_rules_since``).
+_STADIUM_MATCH_META_KEY = "stadium_match_version"
+
+
+async def _doubtful_ground(
+    league: domain.League, team: espn_catalog.CatalogTeam, matched_since: datetime
+) -> StadiumORM | None:
+    """The team's saved pin, if it needs asking about again.
+
+    That is one saved under older matching rules while the team's own home
+    fixtures name another ground.  A doubt, not a verdict: a new sponsor's
+    name looks the same as a namesake's ground.
+    """
+    async with session_scope() as session:
+        cached = await repository.find_team_stadium(session, league, team.provider_key, team.name)
+        if (
+            cached is None
+            or cached.lat is None
+            or cached.lon is None
+            or ensure_utc(cached.fetched_at) >= matched_since
+        ):
+            return None
+        own_venues = await repository.most_common_home_venues_by_name(session, league.id, team.name)
+    return cached if venue_coords.contradicted(cached.venue, own_venues) else None
+
+
+async def _recheck_saved_ground(
+    league: domain.League, team: espn_catalog.CatalogTeam, cached: StadiumORM
+) -> domain.TeamLocation | None:
+    """What should stand where a doubtful pin is; its own facts when it is right.
+
+    Called once TheSportsDB has answered for the team.  ``None`` takes the
+    pin off the map.
+    """
+    saved = domain.TeamLocation(
+        venue=cached.venue,
+        lat=cached.lat,
+        lon=cached.lon,
+        capacity=cached.capacity,
+        opened=cached.opened,
+        image_url=cached.image_url,
+        location=cached.location,
+        surface=cached.surface,
+    )
+    location = await _resolve_competition_stadium(league, team)
+    if location is not None and location.lat is not None:
+        if venue_coords.ground_name(location.venue) == venue_coords.ground_name(cached.venue):
+            return saved  # with its own coordinates, not ones geocoded anew
+        logger.info(
+            "refresh_competition_stadiums: %s was pinned at %r — moved to %r",
+            team.name,
+            cached.venue,
+            location.venue,
+        )
+        return location
+    # Settled, so this reads the lookup cache.
+    hit = await stadiums.lookup_stadium(
+        team.name,
+        sport=league.sport.value,
+        country=espn_catalog.league_country_code(league),
+    )
+    if stadiums.saved_ground_stands(
+        hit, venue=cached.venue, location=cached.location, capacity=cached.capacity
+    ):
+        return saved
+    logger.info(
+        "refresh_competition_stadiums: %s was pinned at %r, another club's ground — "
+        "taken off the map",
+        team.name,
+        cached.venue,
+    )
+    return None
+
+
+async def _store_stadium(
+    key: str, team: espn_catalog.CatalogTeam, location: domain.TeamLocation | None
+) -> None:
+    """Cache one team's ground, or a miss."""
+    async with session_scope() as session:
+        await repository.upsert_stadium(
+            session,
+            key,
+            team.name,
+            venue=location.venue if location else None,
+            lat=location.lat if location else None,
+            lon=location.lon if location else None,
+            capacity=location.capacity if location else None,
+            opened=location.opened if location else None,
+            image_url=location.image_url if location else None,
+            location=location.location if location else None,
+            surface=location.surface if location else None,
+            resolved=True,
+        )
+
+
+async def _recheck_saved_grounds(
+    fields: list[tuple[domain.League, list[espn_catalog.CatalogTeam]]],
+    matched_since: datetime,
+    stopping: Callable[[], bool],
+) -> None:
+    """Ask again about pins that older matching rules may have put wrong.
+
+    A resolved coordinate is otherwise permanent, so a club once matched to a
+    namesake would stay at the namesake's ground for good.  Each doubtful pin
+    is asked about once: whatever is stored, the same facts included, carries
+    today's date and is not doubted again.
+
+    Nothing here is urgent — every one of these teams is on the map — so it
+    runs at the slow pace throughout and waits a refusal out.  A pin
+    TheSportsDB still gives no answer about is left alone, with the rest, for
+    a later sweep.
+    """
+    checked = 0
+    for league, teams in fields:
+        for team in teams:
+            if stopping():
+                return
+            try:
+                cached = await _doubtful_ground(league, team, matched_since)
+                if cached is None:
+                    continue
+                pauses = 0
+                while not await _tsdb_answered(league, team):
+                    if pauses == _TSDB_RECHECK_MAX_PAUSES:
+                        logger.info(
+                            "refresh_competition_stadiums: TheSportsDB gave no answer for %s — "
+                            "leaving the saved grounds still to check to a later sweep",
+                            team.name,
+                        )
+                        return
+                    pauses += 1
+                    await asyncio.sleep(_TSDB_RATE_LIMIT_PAUSE_SECONDS)
+                    if stopping():
+                        return
+                location = await _recheck_saved_ground(league, team, cached)
+                await _store_stadium(
+                    repository.stadium_key(league, team.provider_key), team, location
+                )
+                checked += 1
+            except Exception:
+                logger.exception(
+                    "refresh_competition_stadiums: re-check failed for %s — skipping", team.name
+                )
+            await asyncio.sleep(_COMPETITION_THROTTLED_DELAY_SECONDS)
+    if checked:
+        logger.info("refresh_competition_stadiums: re-checked %d saved ground(s)", checked)
 
 
 async def refresh_competition_stadiums(should_stop: Callable[[], bool] | None = None) -> None:
@@ -273,6 +506,12 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
         throttled = False  # it has refused a lookup: resolve at the slow pace
         fruitless_pauses = 0  # pauses after which it still did not answer
 
+        async with session_scope() as session:
+            matched_since = await repository.matching_rules_since(
+                session, _STADIUM_MATCH_META_KEY, stadiums.MATCH_VERSION
+            )
+
+        fields: list[tuple[domain.League, list[espn_catalog.CatalogTeam]]] = []
         for league in leagues:
             if stopping():
                 return
@@ -290,6 +529,8 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                 )
                 continue
 
+            if fixtures_name_home(league):
+                fields.append((league, teams))
             resolved = 0
             adopted = 0
             looked_up = 0
@@ -326,7 +567,8 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                             cached.location,
                         )
                     if cached is not None and cached.lat is not None and not area_only:
-                        # Already located — a resolved coordinate is permanent.
+                        # Already located — a resolved coordinate is permanent
+                        # (:func:`_recheck_saved_grounds` is the one exception).
                         continue
                     if (
                         cached is not None
@@ -375,7 +617,11 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                             # asks about it afresh.
                             return
                     location = await _resolve_competition_stadium(league, team)
-                    if paused and not stadiums.lookup_settled(team.name, sport=league.sport.value):
+                    if paused and not stadiums.lookup_settled(
+                        team.name,
+                        sport=league.sport.value,
+                        country=espn_catalog.league_country_code(league),
+                    ):
                         fruitless_pauses += 1
                         if fruitless_pauses == _TSDB_MAX_FRUITLESS_PAUSES:
                             logger.info(
@@ -383,21 +629,7 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                                 "answer after %d pauses — not waiting on it again this pass",
                                 fruitless_pauses,
                             )
-                    async with session_scope() as session:
-                        await repository.upsert_stadium(
-                            session,
-                            key,
-                            team.name,
-                            venue=location.venue if location else None,
-                            lat=location.lat if location else None,
-                            lon=location.lon if location else None,
-                            capacity=location.capacity if location else None,
-                            opened=location.opened if location else None,
-                            image_url=location.image_url if location else None,
-                            location=location.location if location else None,
-                            surface=location.surface if location else None,
-                            resolved=True,
-                        )
+                    await _store_stadium(key, team, location)
                     if location is not None and location.lat is not None:
                         resolved += 1
                 except Exception:
@@ -422,6 +654,10 @@ async def _refresh_competition_stadiums(should_stop: Callable[[], bool] | None =
                 adopted,
                 looked_up,
             )
+
+        # Last, so a team missing from the map never waits behind one that is
+        # already on it.
+        await _recheck_saved_grounds(fields, matched_since, stopping)
     except Exception:
         logger.exception("refresh_competition_stadiums failed")
 

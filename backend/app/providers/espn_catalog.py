@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 
 from app import useragent
-from app.models.domain import INDIVIDUAL_SPORTS, LEADERBOARD_SPORTS, Sport
+from app.models.domain import INDIVIDUAL_SPORTS, LEADERBOARD_SPORTS, League, Sport
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ COUNTRIES: tuple[CatalogCountry, ...] = (
 _COUNTRY_BY_CODE: dict[str, CatalogCountry] = {c.code: c for c in COUNTRIES}
 
 
-def league_country_code(league: CatalogLeague) -> str | None:
+def league_country_code(league: CatalogLeague | League) -> str | None:
     """The country a league belongs to, or ``None`` for a confederation.
 
     Reads the prefix of ESPN's league code — ``soccer/eng.1`` -> ``eng`` —
