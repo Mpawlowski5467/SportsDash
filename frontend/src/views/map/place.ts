@@ -58,9 +58,11 @@ export interface Frame<T extends Spot> extends Size {
   collapsed: boolean;
 }
 
-/** A sliver of overlap is left alone; more than this and one hides the other. */
-const SIDE_SLACK = 0.2;
-const DEPTH_SLACK = 0.28;
+/**
+ * How much of a pin another may cover: its rule and the air beside it. The tag
+ * that says when is the bottom third, and the pin in front covers that first.
+ */
+const SLACK = 0.1;
 
 /** Under this many degrees no zoom pulls two pins apart (one arena, two clubs). */
 const SAME_PLACE_DEG = 0.0012;
@@ -75,9 +77,9 @@ function samePlace(members: readonly Spot[]): boolean {
 }
 
 function hides(a: Frame<Spot>, b: Frame<Spot>): boolean {
-  const reach = (a.w + b.w) / 2 - SIDE_SLACK * Math.min(a.w, b.w);
+  const reach = (a.w + b.w) / 2 - SLACK * Math.min(a.w, b.w);
   // Pins stand on their ground point, so both boxes hang from their y.
-  const depth = (1 - DEPTH_SLACK) * Math.min(a.h, b.h);
+  const depth = (1 - SLACK) * Math.min(a.h, b.h);
   return Math.abs(a.x - b.x) < reach && Math.abs(a.y - b.y) < depth;
 }
 

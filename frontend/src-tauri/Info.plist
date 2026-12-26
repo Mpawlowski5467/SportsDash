@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by Tauri. The Map's "Near me" asks. -->
+<plist version="1.0">
+<dict>
+  <key>NSLocationUsageDescription</key>
+  <string>SportsDash uses your location to find the venue nearest you when you press Near me. It stays on this Mac.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>SportsDash uses your location to find the venue nearest you when you press Near me. It stays on this Mac.</string>
+</dict>
+</plist>

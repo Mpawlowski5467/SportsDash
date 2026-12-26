@@ -2136,6 +2136,45 @@ def _recorded_sql(db: async_sessionmaker[AsyncSession]) -> Iterator[list[str]]:
         event.remove(engine, "before_cursor_execute", record)
 
 
+async def test_map_pins_a_club_at_home_and_a_nation_at_its_next_host_venue(
+    client: AsyncClient,
+    db: async_sessionmaker[AsyncSession],
+    competition_fields: dict[str, list[CatalogTeam]],
+) -> None:
+    """A World Cup ground is where a nation plays next, not where a club lives.
+
+    The 2026 hosts are NFL and MLS stadiums.  A club of a followed league
+    whose next match was away at one used to be pinned there.
+    """
+    nation = CatalogTeam(provider_key="9", name="Republic of Larkland", abbreviation="LRK")
+    competition_fields.update(nfl=[MAP_NFL_ONE], worldcup=[nation])
+    await _add_catalog_league(db, "nfl", follow_all=True)
+    await _add_catalog_league(db, "worldcup", follow_all=True)
+    await _cache_stadium(db, "espn:nfl:1", MAP_NFL_ONE.name, "Ashgrove Bowl", 40.0, -90.0)
+    async with db() as session:
+        for league_id, away in (("nfl", MAP_NFL_ONE.name), ("worldcup", nation.name)):
+            session.add(
+                GameORM(
+                    id=f"{league_id}-away",
+                    league_id=league_id,
+                    home_name="Copper Valley Rams",
+                    away_name=away,
+                    start_time=utcnow() + timedelta(days=1),
+                    venue="Arrowhead Stadium",
+                    phase="scheduled",
+                )
+            )
+        await session.commit()
+
+    pins = _competition_pins((await client.get("/api/map")).json())
+
+    club = pins["nfl:1"]
+    assert (club["venue"], club["lat"], club["next_opponent"]) == ("Ashgrove Bowl", 40.0, None)
+    guest = pins["worldcup:9"]
+    assert guest["venue"] == "GEHA Field at Arrowhead Stadium"
+    assert guest["next_opponent"] == "Copper Valley Rams"
+
+
 async def test_map_does_not_pin_team_at_another_leagues_legacy_stadium(
     client: AsyncClient,
     db: async_sessionmaker[AsyncSession],

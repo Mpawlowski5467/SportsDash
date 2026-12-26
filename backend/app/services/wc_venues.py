@@ -11,8 +11,9 @@ reliable than geocoding: no network dependency, exact placement, and a
 city + capacity for the info panel.  Venue names are keyed exactly as
 ESPN reports them on the World Cup fixtures, with a few aliases for the
 recently-renamed Mexican grounds.  ``resolve`` returns ``None`` for any
-venue not in this set, so non-host competitions fall back to the normal
-home-stadium resolution untouched.
+venue not in this set.  Most of these are also NFL or MLS grounds, so a
+match here says where a *nation* plays next and nothing about a club: the
+map asks only for national-team competitions.
 """
 
 from __future__ import annotations

@@ -1744,7 +1744,8 @@ no drawer and no `MapTeamPanel` / `MapVenueGamesPanel` any more.
   code. In Stadiums mode a team that is not yours is set back and has no
   colour. A side's colour comes from the same lookup Matchup uses, so clubs
   you do not follow have theirs too (`useIdentify.ts`).
-- **Pins that would hide one another** share one frame side by side, up to
+- **Pins that would hide one another** (more than a tenth covered: the tag
+  that says when is the bottom third) share one frame side by side, up to
   the cap, then become a count. Past 80 pins (`CLUSTER_MIN_MARKERS`)
   supercluster counts them first. Pins on one spot are never counted: no zoom
   could open that again.
@@ -1766,6 +1767,9 @@ no drawer and no `MapTeamPanel` / `MapVenueGamesPanel` any more.
   any dialog over it.
 - **The camera** frames the pins once per mode. After that only a pick, Fit
   all, Near me, the tour or a flight moves it. Any move by hand ends a show.
+- **Near me** asks through `lib/location.ts`: the browser's own question, or
+  in the Mac app the shell's `current_place` command, because the web view
+  there refuses the browser's.
 - Tour my teams is a tour of stadiums: from Upcoming games it switches mode
   first. Reduced motion: no plane, fans or orbit, and the camera jumps.
 - **Left out because the API does not carry it:** the region named in the
@@ -2282,7 +2286,9 @@ new curated table `app/services/wc_venues.py` (the 16 FIFA World Cup 2026
 host stadiums, keyed by ESPN venue name → lat/lon/location/capacity) maps
 that venue name to coordinates. Only when the venue resolves there does the
 pin move; otherwise it falls back to the existing `StadiumORM` home-stadium
-resolution, so non-host competitions are unchanged. `repository.list_league_games`
+resolution. **National-team competitions only** (`CatalogLeague.national`,
+since 2026-12-26): the hosts are NFL and MLS grounds, and a followed league's
+clubs were being pinned wherever they played away next. `repository.list_league_games`
 added for the per-team next-match lookup.
 
 ### Map side panel (frontend — superseded by "Box Score: the Map")
