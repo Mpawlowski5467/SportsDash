@@ -2388,6 +2388,18 @@ removed.
   and `own-goal` (235 of 778 goals in 252 matches). `own_goal` and
   `penalty` come from the type, not the text ("Archie Brown Goal" contains
   "own goal").
+- **The goals on a match clock** (2026-12-26): `GameDetailModal` draws
+  `goals` between the line score and the team stats (`GoalClock`,
+  positions in `lib/goalClock.ts`). One strip per team, away over home,
+  from 0' to the end of added time, and the scorers under it, one line a
+  player with their minutes and "(pen)" or "(own goal)". Each half is as
+  long as its minutes plus shaded added time, which grows for a goal later
+  than the usual room (90+14 has happened). Extra time is drawn when there
+  are more than two periods or a goal after 90'. An own goal is on the
+  strip of the team it counts for, under its scorer's name. Nothing is drawn
+  without goals, nor when a goal's `team` is neither side's name: a partial
+  list would read as a whole one. The strip is hidden from assistive
+  technology, which reads the names under a heading per team.
 - `GET /api/scorers/{league_id}` (`ScorersOut`): the top 30 scorers of a
   soccer season; 404 on an unknown league. **Replaced 2026-12-26**: the list
   is ESPN's own (`espn_leaders.fetch_season_scorers`, `site.api.espn.com

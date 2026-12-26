@@ -790,6 +790,25 @@ body {
     color: var(--bs-team-on-aaa, var(--bs-ink));
   }
 
+  /* A goal on the match clock: the same two colours, always outlined so a
+   * white or navy team shows on the strip and two close goals stay two. */
+  .bs-goal {
+    position: absolute;
+    inset-block: 0.25rem;
+    width: 5px; /* on a phone a minute is about 2px */
+    transform: translateX(-50%);
+    background-color: var(--bs-team-fill, var(--bs-ink));
+    outline: 1px solid var(--bs-ink);
+  }
+  @media (width >= 40rem) {
+    .bs-goal {
+      width: 7px;
+    }
+  }
+  [data-theme="contrast"] .bs-goal {
+    background-color: var(--bs-team-fill-aaa, var(--bs-ink));
+  }
+
   /* Only where the block would dissolve into the page: no colour at all,
    * or a colour within a whisker of a sheet (white on Light, navy on Dark).
    * The mockups' blocks have no edge, so a clear colour gets none. */
