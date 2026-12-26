@@ -45,6 +45,8 @@ seconds in 1080p with sound.*
 | **Map** | **A stadium up close** |
 | ![Map — three live games with their scores, the other venues of the next three days, and the Bills' trip to Los Angeles](docs/screenshots/map.png) | ![Map — Madison Square Garden among 3D buildings, with the next games there](docs/screenshots/map-stadium.png) |
 
+![Box score — Argentina 3, Cape Verde 2 after extra time: the line score, every goal on a match clock, and the scorers with their minutes](docs/screenshots/box-score.png)
+
 ![Bracket — playoff series, round by round](docs/screenshots/bracket.png)
 
 ![The same Today view in Light, Dark, High contrast, and Light with a team's colour](docs/screenshots/themes.png)
@@ -53,8 +55,9 @@ seconds in 1080p with sound.*
 spot colour.*
 
 The screenshots and the trailer show real data from one evening, Sunday,
-October 11, 2026. `frontend/scripts/capture-screenshots.mjs` regenerates the
-screenshots from a running app.
+October 11, 2026, except the box score, a World Cup match from July 3.
+`frontend/scripts/capture-screenshots.mjs` regenerates the screenshots from a
+running app.
 
 ## Features
 

@@ -28,6 +28,11 @@
 //                                                       (unset = the first one)
 //   SD_TEAM_COLOURS      followed team id for the Team colours tile
 //                                                       (unset = the app's pick)
+//   SD_BOX_SCORE         part of a Calendar card's label, for a finished soccer
+//                        match with goals       (unset = no box score shot)
+//   SD_BOX_SCORE_TIME    ISO time in that match's week  (unset = SD_FIXED_TIME)
+//   SD_ONLY              the one shot to take, e.g. box-score or themes; the
+//                        League ones need the one before (unset = all of them)
 //   SD_TIMEZONE          browser time zone              (the machine's)
 //   SD_FIXED_TIME        ISO time to pin the browser clock to, for a backend
 //                        that serves a recorded moment  (unset = now)
@@ -55,10 +60,16 @@ const browser = await chromium.launch();
 await mkdir(OUT, { recursive: true });
 
 /** A fresh page in one appearance, with the app loaded and settled. */
-async function open({ theme = "light", palette = "brand", height = 960 } = {}) {
+async function open({
+  theme = "light",
+  palette = "brand",
+  height = 960,
+  scale = SCALE,
+  time = env.SD_FIXED_TIME,
+} = {}) {
   const context = await browser.newContext({
     viewport: { width: WIDTH, height },
-    deviceScaleFactor: SCALE,
+    deviceScaleFactor: scale,
     ...(env.SD_TIMEZONE ? { timezoneId: env.SD_TIMEZONE } : {}),
   });
   // Seeded before the app boots, so a theme picked in this browser profile
@@ -72,7 +83,7 @@ async function open({ theme = "light", palette = "brand", height = 960 } = {}) {
     [theme, palette, env.SD_TEAM_COLOURS ?? null],
   );
   const page = await context.newPage();
-  if (env.SD_FIXED_TIME) await page.clock.setFixedTime(new Date(env.SD_FIXED_TIME));
+  if (time) await page.clock.setFixedTime(new Date(time));
   await page.goto(BASE, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Today", exact: true }).first().waitFor();
   await settle(page, 1200);
@@ -104,6 +115,7 @@ async function shoot(page, name, options = {}) {
   console.log(`  ✓ ${name}.png`);
 }
 async function safely(name, fn) {
+  if (env.SD_ONLY && env.SD_ONLY !== name) return;
   try {
     await fn();
   } catch (err) {
@@ -207,6 +219,38 @@ await safely("map-stadium", async () => {
 });
 
 await page.context().close();
+
+// Box score — a soccer match's line score and its goals on the match clock,
+// cropped to the top of the window. The page is tall so that the window sits
+// below the masthead, and the scale makes the crop as wide as the others.
+await safely("box-score", async () => {
+  if (!env.SD_BOX_SCORE) throw new Error("SD_BOX_SCORE names no match");
+  const width = 960;
+  const match = await open({
+    height: 1800,
+    scale: (WIDTH * SCALE) / width,
+    time: env.SD_BOX_SCORE_TIME ?? env.SD_FIXED_TIME,
+  });
+  await tab(match, "Calendar");
+  const week = match.locator('[data-calendar-grid="week"]').first();
+  await week.waitFor({ timeout: 15000 });
+  await week.getByRole("button", { name: env.SD_BOX_SCORE }).first().click();
+  const sheet = match.getByRole("dialog");
+  const goals = sheet.getByRole("heading", { name: "Goals", exact: true }).locator("..");
+  await goals.waitFor({ timeout: 15000 });
+  await settle(match, 900);
+  const top = await sheet.boundingBox();
+  const end = await goals.boundingBox();
+  await shoot(match, "box-score", {
+    clip: {
+      x: (WIDTH - width) / 2,
+      y: top.y - 24,
+      width,
+      height: end.y + end.height + 16 - (top.y - 24),
+    },
+  });
+  await match.context().close();
+});
 
 // Themes — Today in the three bases and with a team's colours, as one image.
 await safely("themes", async () => {
