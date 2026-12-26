@@ -21,6 +21,7 @@ import {
   formatStat,
   gapBehind,
   halve,
+  hasLeader,
   hasTeamTable,
   heroStats,
   inTable,
@@ -425,6 +426,41 @@ describe("gapBehind", () => {
 
   it("has nothing to say for a ranking", () => {
     expect(gapBehind(row(2, "B", { points: 9000 }), row(1, "A", { points: 11000 }), "tennis")).toBeNull();
+  });
+});
+
+describe("hasLeader", () => {
+  it("has none until a game in the table has been played", () => {
+    const before = [
+      row(1, "AIK", { draws: 0, points: 0, goal_diff: 0 }),
+      row(2, "BK Häcken", { draws: 0, points: 0, goal_diff: 0 }),
+    ];
+    expect(hasLeader(before, "soccer")).toBe(false);
+    expect(hasLeader([row(1, "A"), row(2, "B")], "football")).toBe(false);
+    // One result anywhere in the table is enough, whoever's it is.
+    const after = [before[0], row(2, "BK Häcken", { losses: 1, draws: 0, points: 0 })];
+    expect(hasLeader(after, "soccer")).toBe(true);
+  });
+
+  it("counts every way a record can say a game was played", () => {
+    const second = row(2, "B");
+    expect(hasLeader([row(1, "A", { wins: 1 }), second], "baseball")).toBe(true);
+    expect(hasLeader([row(1, "A", { draws: 1 }), second], "football")).toBe(true);
+    expect(hasLeader([row(1, "A", { ot_losses: 1 }), second], "hockey")).toBe(true);
+    // A source that sends no draws: only the points show the opening round.
+    expect(hasLeader([row(1, "A", { points: 1 }), row(2, "B", { points: 1 })], "soccer")).toBe(true);
+  });
+
+  it("does not take a points deduction for a result", () => {
+    const rows = [row(1, "A", { points: 0 }), row(2, "B", { points: -6 })];
+    expect(hasLeader(rows, "soccer")).toBe(false);
+  });
+
+  it("gives a ranking and a table of one no leader", () => {
+    const rows = [row(1, "A", { points: 11830 }), row(2, "B", { points: 9000 })];
+    expect(hasLeader(rows, "tennis")).toBe(false);
+    expect(hasLeader([row(1, "A", { wins: 3 })], "soccer")).toBe(false);
+    expect(hasLeader([], "soccer")).toBe(false);
   });
 });
 
