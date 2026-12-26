@@ -41,6 +41,11 @@ describe("periodLabel", () => {
     expect(periodLabel(game("baseball", "End 12"), "short")).toBe("End 12th");
   });
 
+  it("shortens a soccer shootout as the box score does", () => {
+    expect(periodLabel(game("soccer", "Penalties"), "short")).toBe("Pens");
+    expect(periodLabel(game("soccer", "Penalties"), "long")).toBe("Penalties");
+  });
+
   it("returns anything it does not recognise exactly as sent", () => {
     expect(periodLabel(game("baseball", "Delayed"), "long")).toBe("Delayed");
     expect(periodLabel(game("baseball", ""), "long")).toBe("");

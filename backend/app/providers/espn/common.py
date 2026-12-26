@@ -231,6 +231,10 @@ def _hockey_label(period: int) -> str:
 # the end of the game (see ``_normalize_period``'s ``scores_level``).
 _REGULATION_PERIODS = {Sport.BASKETBALL: 4, Sport.FOOTBALL: 4, Sport.HOCKEY: 3}
 
+# A soccer shootout is always period 5, after two halves and two periods of
+# extra time, also in a cup that goes from 90 minutes to penalties.
+_SOCCER_SHOOTOUT = 5
+
 
 def _normalize_period(
     sport: Sport,
@@ -298,9 +302,12 @@ def _normalize_period(
             label = "1st Half"
         elif period == 2:
             label = "2nd Half"
-        else:
+        elif period < _SOCCER_SHOOTOUT:
             label = "Extra Time"
-        clock = display_clock if live else None
+        else:
+            label = "Penalties"
+        # ESPN's clock stays at the last minute played during a shootout.
+        clock = display_clock if (live and period < _SOCCER_SHOOTOUT) else None
         return period, label, clock, intermission
 
     if sport is Sport.TENNIS:

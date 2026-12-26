@@ -84,7 +84,9 @@ defensively. The provider remembers ESPN-id → internal-id mappings from
 schedule/roster calls and tags followed teams in standings rows. Status mapping: `status.type.state` `"pre"|"in"|"post"` →
 `scheduled|in_progress|final` (+ `status.type.name` for postponed/canceled).
 Period normalization: basketball → `"Q{n}"` / `"OT"`; soccer → period 1/2 →
-`"1st Half"/"2nd Half"`, halftime → `is_intermission=True`; baseball →
+`"1st Half"/"2nd Half"`, 3/4 → `"Extra Time"`, 5 → `"Penalties"` with
+`clock=None` (ESPN's clock stays at the last minute played; 2026-12-26),
+halftime → `is_intermission=True`; baseball →
 `period` = inning, label `"Top {n}"/"Bot {n}"`, `clock=None`.
 
 ### `app/providers/thesportsdb.py` (owner: providers agent)
@@ -2404,9 +2406,11 @@ removed.
   "Pens". A shootout is always the fifth entry of ESPN's line score and was
   labelled "ET3". Its numbers are the kicks scored (`shootoutScore`; the
   entry itself adds the goals in some competitions) and are not part of the
-  totals. In a cup that goes from 90 minutes to penalties ESPN sends extra
-  time as zeros, so "ET" and "ET2" are left out when `keyEvents` cover the
-  shootout (period 5) and have nothing from periods 3 and 4.
+  totals. The live `period_label` is "Penalties" ("Pens" where the short
+  form of `periodLabel` is used), and the alert reads "Penalties are
+  underway." In a cup that goes from 90 minutes to penalties ESPN sends
+  extra time as zeros, so "ET" and "ET2" are left out when `keyEvents` cover
+  the shootout (period 5) and have nothing from periods 3 and 4.
 - `GET /api/scorers/{league_id}` (`ScorersOut`): the top 30 scorers of a
   soccer season; 404 on an unknown league. **Replaced 2026-12-26**: the list
   is ESPN's own (`espn_leaders.fetch_season_scorers`, `site.api.espn.com

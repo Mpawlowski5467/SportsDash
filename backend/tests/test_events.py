@@ -257,6 +257,19 @@ class TestHalvesFlow:
         assert "2nd Half" in events[0].message
         assert events[0].dedupe_key == f"{SOCCER_GAME_ID}:period:2"
 
+    @pytest.mark.parametrize(
+        ("period", "label", "message"),
+        [
+            (3, "Extra Time", "Extra Time is underway."),
+            (5, "Penalties", "Penalties are underway."),
+        ],
+    )
+    def test_what_follows_ninety_minutes(self, period: int, label: str, message: str) -> None:
+        prev = make_state(game_id=SOCCER_GAME_ID, period=2, label="2nd Half", home=1, away=1)
+        new = make_state(game_id=SOCCER_GAME_ID, period=period, label=label, home=1, away=1)
+
+        assert soccer_diff(prev, new)[-1].message == message
+
     def test_full_time_fires_final_with_score(self) -> None:
         prev = make_state(game_id=SOCCER_GAME_ID, period=2, label="2nd Half", home=2, away=1)
         new = make_state(

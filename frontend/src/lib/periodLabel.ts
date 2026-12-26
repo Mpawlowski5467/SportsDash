@@ -18,12 +18,13 @@ export function ordinal(n: number): string {
 /**
  * A live game's period as a scorecard writes it. The backend sends baseball
  * as "Top 5" / "Bot 5" / "Mid 5" / "End 5"; that becomes "Bot 5th" in a
- * tight spot and "Bottom 5th" where there is room. Every other sport's
- * label ("Q4", "2nd Half", "Set 3") is already how it is said and is
- * returned as sent.
+ * tight spot and "Bottom 5th" where there is room. A soccer shootout is
+ * "Pens" or "Penalties" in the same way. Every other label ("Q4",
+ * "2nd Half", "Set 3") is already how it is said and is returned as sent.
  */
 export function periodLabel(game: Game, form: "short" | "long"): string {
   const label = game.period_label;
+  if (label === "Penalties") return form === "short" ? "Pens" : label;
   if (game.sport !== "baseball") {
     // During a break the backend still sends the period just played ("Q2",
     // "1st Half"), which reads as play going on. Baseball needs nothing:
