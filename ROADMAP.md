@@ -66,6 +66,13 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **Quitting the Mac app stops its backend** (2026-12-26, 1.6.1) — ⌘Q, the
+  menu and the Dock left the backend running on port 8765, and the next
+  launch talked to it: after an update, the new window ran on the old
+  version's code. Only closing the window was clean. The shell now also
+  stops its backend on the event a macOS quit sends, and at launch it stops
+  a SportsDash backend whose app is gone, so updating from 1.3.0 or newer
+  works too. Found by testing the 1.6.0 download.
 - **Soccer's goals and shootouts** (2026-12-26, 1.6.0) — a box score shows
   the goals on a strip per team, with the scorers and their minutes under
   it, and extra time when it was played. The Golden Boot is ESPN's list for
