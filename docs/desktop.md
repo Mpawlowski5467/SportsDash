@@ -127,10 +127,12 @@ workflow — and turn on automatically once an Apple Developer ID
 certificate exists. Until then the build script applies an **ad-hoc signature**
 to seal the complete app and its bundled resources, then verifies it with
 `codesign --verify --deep --strict`. This does not establish an Apple-verified
-developer identity or notarize the app: on first launch macOS
-Gatekeeper warns that the app is from an unidentified developer;
-right-click → **Open** (or `xattr -dr com.apple.quarantine
-SportsDash.app`) gets past it.
+developer identity or notarize the app: Gatekeeper stops the first launch of
+a downloaded copy. To get past it, try to open the app once, then go to
+System Settings → Privacy & Security, scroll down and click **Open Anyway**
+([Apple's steps](https://support.apple.com/en-us/102445)). Right-click →
+**Open** no longer does it on current macOS. An app built on the same Mac is
+not stopped.
 
 The fallback uses Tauri's documented [ad-hoc signing identity](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing).
 The script also clears obsolete generated onefile backend executables before

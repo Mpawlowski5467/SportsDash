@@ -617,8 +617,8 @@ The desktop app exists; making it *easy to get and trust* is the next step.
   the checklist in [CONTRIBUTING.md](CONTRIBUTING.md#release-checklist).
 - **Code signing + notarization** — pipeline fully wired (2026-07-12) but
   **deliberately dormant**: SportsDash is a free open-source project, so
-  releases ship unsigned (right-click → Open past Gatekeeper, or build
-  from source). If that ever changes, enrolling in the Apple Developer
+  releases ship unsigned (System Settings → Privacy & Security → Open
+  Anyway past Gatekeeper, or build from source). If that ever changes, enrolling in the Apple Developer
   Program and adding the six `APPLE_*` repo secrets (docs/desktop.md)
   turns signing on with no code changes.
   *Verify:* after the secrets exist, push a throwaway `v*` tag and run
