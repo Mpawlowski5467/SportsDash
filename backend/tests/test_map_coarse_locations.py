@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.models import domain
 from app.models.orm import GameORM, LeagueORM, StadiumORM, TeamORM
-from app.providers import espn_catalog
+from app.providers import espn_catalog, espn_history
 from app.scheduler import refresh as scheduler_refresh
 from app.scheduler import stadium_cache as scheduler_stadium_cache
 from app.services import geocode, repository, stadiums
@@ -75,6 +75,16 @@ def _clear_stadium_cache() -> None:
     """The enrichment memoizes per process; keep tests independent."""
     stadiums._cache.clear()
     stadiums._info_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_season(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ESPN's schedule names no ground either."""
+
+    async def nothing(league: domain.League, team: domain.Team) -> list[str]:
+        return []
+
+    monkeypatch.setattr(espn_history, "fetch_home_venues", nothing)
 
 
 @pytest.fixture

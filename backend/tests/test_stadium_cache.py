@@ -52,7 +52,7 @@ from sqlalchemy.ext.asyncio import (
 from app.config import get_settings
 from app.models import domain
 from app.models.orm import GameORM, LeagueORM, StadiumORM, TeamORM
-from app.providers import espn_catalog
+from app.providers import espn_catalog, espn_history
 from app.providers.espn_catalog import CatalogLeague, CatalogTeam
 from app.scheduler import common as scheduler_common
 from app.scheduler import refresh as scheduler_refresh
@@ -644,6 +644,8 @@ class Tsdb:
     places: dict[str, tuple[float, float] | None] = field(default_factory=dict)  # by venue name
     searches: list[str] = field(default_factory=list)  # team names searched, in order
     geocoded: list[str] = field(default_factory=list)  # venue names sent to the geocoder
+    season: dict[str, list[str]] = field(default_factory=dict)  # team -> its grounds at ESPN
+    seasons: list[str] = field(default_factory=list)  # team names ESPN was asked about
     sleeps: list[float] = field(default_factory=list)  # every delay the sweep asked for
     # The stadium keys in the table when each rate-limit pause began.
     rows_at_pause: list[set[str]] = field(default_factory=list)
@@ -709,6 +711,10 @@ def tsdb(
         state.geocoded.append(venue)
         return state.places.get(venue, GEOCODED)
 
+    async def fake_home_venues(league: domain.League, team: domain.Team) -> list[str]:
+        state.seasons.append(team.name)
+        return state.season.get(team.name, [])
+
     real_sleep = asyncio.sleep
 
     async def fake_sleep(delay: float) -> None:
@@ -728,6 +734,7 @@ def tsdb(
     monkeypatch.setattr(espn_catalog, "get_league_teams", fake_get_league_teams)
     install_tsdb_handler(monkeypatch, handler)
     monkeypatch.setattr(geocode, "geocode_venue", fake_geocode)
+    monkeypatch.setattr(espn_history, "fetch_home_venues", fake_home_venues)
     monkeypatch.setattr(scheduler_stadium_cache.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(repository, "upsert_stadium", counting_upsert)
     yield state
@@ -1242,6 +1249,56 @@ async def test_sweep_does_not_judge_a_nation_by_its_tournament_fixtures(
     assert tsdb.geocoded == ["National Stadium, Sound County"]
 
 
+async def test_sweep_asks_for_the_season_when_a_club_has_no_stored_home_game(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """The live fault: in the Danish winter break nothing is stored, AC Horsens'
+    record has no position and the map does not know the name it gives."""
+    tsdb.fields = {"mls": [OTTERS, WRENS, LYNXES]}
+    tsdb.records = {
+        OTTERS.name: _record(OTTERS.name, "Old Sponsor Arena"),
+        WRENS.name: _record(WRENS.name, "Forgotten Park"),
+        LYNXES.name: _record(LYNXES.name, "Lynx Lane"),
+    }
+    tsdb.places = {
+        "Old Sponsor Arena, Sound County": None,
+        "New Sponsor Arena": OWN_GROUND,
+        "Forgotten Park, Sound County": None,
+    }
+    tsdb.season = {OTTERS.name: ["New Sponsor Arena"]}
+    await _follow_whole(db, "mls")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    rows = await _stadiums(db)
+    otters = rows[f"espn:soccer:{OTTERS.provider_key}"]
+    assert (otters["venue"], otters["lat"], otters["lon"]) == ("New Sponsor Arena", *OWN_GROUND)
+    # ESPN has nothing on the second either: a miss.  The third was located.
+    assert rows[f"espn:soccer:{WRENS.provider_key}"]["lat"] is None
+    assert rows[f"espn:soccer:{LYNXES.provider_key}"]["venue"] == "Lynx Lane, Sound County"
+    assert tsdb.seasons == [OTTERS.name, WRENS.name]
+
+
+async def test_sweep_does_not_ask_for_the_season_when_it_would_prove_nothing(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Not for a club whose stored home games name its ground already, and not
+    while TheSportsDB refuses: a pin is for good, and from ESPN's schedule it
+    would be without capacity and photo."""
+    tsdb.fields = {"mls": [OTTERS, WRENS]}
+    tsdb.unknown = {OTTERS.name}
+    tsdb.refusals = {WRENS.name: 99}
+    tsdb.places = {"Otter Bank": None}
+    tsdb.season = {OTTERS.name: ["Elsewhere"], WRENS.name: ["Wren Hill"]}
+    await _follow_whole(db, "mls")
+    await _home_fixture(db, "mls", OTTERS.name, "Otter Bank")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    assert tsdb.seasons == []
+    assert all(row["lat"] is None for row in (await _stadiums(db)).values())
+
+
 async def test_sweep_never_pins_a_nation_at_a_tournament_hosts_ground(
     db: async_sessionmaker[AsyncSession], tsdb: Tsdb
 ) -> None:
@@ -1257,6 +1314,7 @@ async def test_sweep_never_pins_a_nation_at_a_tournament_hosts_ground(
     row = (await _stadiums(db))["espn:soccer:478"]
     assert (row["venue"], row["lat"], row["resolved"]) == (None, None, True)
     assert tsdb.geocoded == []
+    assert tsdb.seasons == []  # ESPN's schedule would name the same host
 
 
 # ---------------------------------------------------------------------------

@@ -2,10 +2,10 @@
 
 Standalone like ``espn_leaders``/``espn_playoffs``: these are on-demand
 route helpers outside the ``SportsProvider`` protocol (CONTRACTS.md), so
-adding history support never touches the provider interface.  Both
+adding history support never touches the provider interface.  All
 functions reuse the espn package's pure parsers.  A network/parse failure
 logs and degrades: the standings fetch never raises (``None``, so the
-history endpoint can 404 gracefully), and the results fetch raises only
+history endpoint can 404 gracefully; no venues), and the results fetch raises only
 :class:`EspnHistoryError`, which carries the finals it did get — a caller
 shows them but must not keep them as the season.
 
@@ -17,6 +17,7 @@ leaderboard sport — all return the empty result.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 
 import httpx
 
@@ -155,3 +156,20 @@ async def fetch_season_results(league: League, team: Team, season: int) -> list[
     if failed:
         raise EspnHistoryError(finals)
     return finals
+
+
+async def fetch_home_venues(league: League, team: Team) -> list[str]:
+    """The ground a team has hosted at most often this season; ``[]`` on miss.
+
+    For a team with no home game among the stored fixtures: they reach a few
+    weeks around today, and a league's winter break is longer.  Every venue
+    sharing the top count, in name order, as
+    ``repository.most_common_home_venues`` gives them.
+    """
+    if not supports_history(league.sport):
+        return []
+    url = f"{_SITE_BASE}/{league.provider_key}/teams/{team.provider_key}/schedule"
+    games = _parse_schedule(await _get_json(url, {}), league, team)
+    hosted = Counter(game.venue for game in games if game.home_team_id == team.id and game.venue)
+    top = max(hosted.values(), default=0)
+    return sorted(venue for venue, count in hosted.items() if count == top)

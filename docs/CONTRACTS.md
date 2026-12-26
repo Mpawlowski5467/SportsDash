@@ -6417,6 +6417,14 @@ most of its stored home fixtures name
 because a club between two grounds can tie, and the alphabet, which used to
 settle that, proves nothing.
 
+The stored fixtures reach a few weeks around today, and a winter break is
+longer. So the stadium sweep asks ESPN for the club's season
+(`espn_history.fetch_home_venues`, one request) when nothing placed it, no
+home game of it is stored, and TheSportsDB has answered; then it goes through
+the same steps with those `own_venues`. AC Horsens is placed that way: its
+record has no position and names the ground by a former sponsor. Never for a
+nation.
+
 1. No result, no `own_venues`, or the result is the `same_ground` as one of
    them: the result as it is.
 2. Otherwise the result's ground and the first of `own_venues` are located.
@@ -6447,7 +6455,7 @@ fixture. A nation nothing is known about has no home pin.
 
 Four of the seven were missing only because ESPN and TheSportsDB spell them
 differently ("Türkiye", "Turkey"). `stadiums._SEARCH_NAMES` says what to ask
-for. Two stay without a pin: "Jordan" finds a Formula 1 team, and the United
+for; one club, Sønderjyske Fodbold, is in it too. Two stay without a pin: "Jordan" finds a Formula 1 team, and the United
 States' record names no stadium.
 
 ### Only a sports ground is an answer (`services/geocode.py`)
