@@ -21,6 +21,7 @@ All fixture data is fictional.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import AsyncIterator
@@ -215,6 +216,24 @@ async def test_coarse_area_leaves_a_team_unplotted_rather_than_wrong(
     location = await scheduler_refresh._resolve_team_location(_VenuelessProvider(), LEAGUE, TEAM)
 
     assert location is None
+    assert geocoded == []
+
+
+async def test_a_followed_nation_without_a_record_is_at_its_own_ground(
+    patched_scope: None, geocoded: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Jordan's name finds no soccer team; a club of that name stays unplaced."""
+    install_tsdb_handler(monkeypatch, lambda request: httpx.Response(200, json={"teams": None}))
+    team = replace(TEAM, name="Jordan")
+    world_cup = replace(LEAGUE, id="worldcup", provider_key="soccer/fifa.world")
+    resolve = scheduler_refresh._resolve_team_location
+
+    location = await resolve(_VenuelessProvider(), world_cup, team)
+
+    assert location is not None and location.venue is not None
+    assert location.venue.startswith("Amman International Stadium")
+    assert (location.lat, location.lon) == (31.98515, 35.90275)
+    assert await resolve(_VenuelessProvider(), LEAGUE, team) is None
     assert geocoded == []
 
 

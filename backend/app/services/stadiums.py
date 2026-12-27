@@ -54,7 +54,7 @@ _SPORT_LABEL = tsdb_client.SPORT_LABEL
 # Teams the search does not find under ESPN's name -> the name that does find
 # them, asked 2026-12-26 and 27: four nations, then clubs.  (Jordan finds a
 # Formula 1 team and the United States a team without a stadium, under any
-# name tried.)
+# name tried: ``home_grounds.nation_ground`` has their homes.)
 _SEARCH_NAMES = {
     "bosnia-herzegovina": "Bosnia",
     "congo dr": "DR Congo",

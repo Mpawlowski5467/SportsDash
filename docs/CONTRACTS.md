@@ -6453,12 +6453,19 @@ seven of the 48 World Cup nations came to be saved at a host's ground, Portugal
 in Houston among them: without a record the sweep took the ground of a
 fixture. A nation nothing is known about has no home pin.
 
+**Two homes are written down** (`home_grounds.nation_ground`), because no
+source has them: "Jordan" finds a Formula 1 team, and the United States'
+record names no stadium. Jordan is at the Amman International Stadium. The
+United States have no home stadium at all (130 different ones up to 2026), so
+they stand at their national training centre in Fayetteville, Georgia, where
+they do not play. Used only when the lookup gave no venue, in both jobs, and
+never for a club.
+
 Four of the seven were missing only because ESPN and TheSportsDB spell them
 differently ("Türkiye", "Turkey"). `stadiums._SEARCH_NAMES` says what to ask
 for. Clubs need it too: ESPN's "KVC Westerlo" is "Westerlo" there,
 "Waasland-Beveren" "SK Beveren", "Athletico-PR" "Athletico Paranaense" and
-"Sønderjyske Fodbold" "Sonderjyske". Two nations stay without a pin: "Jordan"
-finds a Formula 1 team, and the United States' record names no stadium.
+"Sønderjyske Fodbold" "Sonderjyske".
 
 ### Only a sports ground is an answer (`services/geocode.py`)
 

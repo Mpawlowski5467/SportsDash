@@ -301,7 +301,7 @@ async def _locate_competition_team(
     if not venue and own_venues:
         venue = own_venues[0]
     if not venue:
-        return None
+        return home_grounds.nation_ground(league, team.name)
 
     try:
         coords = await geocode_club_ground(venue, country, own_venues)
