@@ -1064,7 +1064,6 @@ export default function CalendarView() {
         {openEvent !== undefined && (
           <EventLeaderboardModal
             event={openEvent}
-            followedColor={teamColors}
             onClose={() => setOpenEventId(null)}
           />
         )}

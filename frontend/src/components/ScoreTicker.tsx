@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useToday } from "../hooks";
+import { fightMethodLabel, fightResultOf, fightResultSummary } from "../lib/fight";
 import { boxScoreLabel, shortMatchup, shortSide } from "../lib/labels";
 import { periodLabel } from "../lib/periodLabel";
 import { formatTime } from "../lib/time";
@@ -8,7 +9,6 @@ import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
 import type { Game, GameSide } from "../types";
 import { ScoreFigure, SpotChip } from "./bs";
 import GameDetailModal from "./GameDetailModal";
-import { fightMethodLabel, fightResultOf, fightResultSummary } from "./StatusBadge";
 
 /**
  * The score line: a full-width ink band under the masthead with today's

@@ -11,21 +11,28 @@
  * data of whatever is not, so the editor has to start from what is followed
  * and the review step has to say what a save would unfollow.
  *
+ * Every step stands beside the running list of picks, which carries Back and
+ * Continue. Below `lg` that column is the bar at the foot of the screen, and
+ * the list opens inside it.
+ *
  * In "manage" mode a close button (or ESC) lets the user bail out without
  * touching anything — except while the save is in flight, when both are
  * inert; "first-run" mode has no escape hatch by design, though focus is
  * still trapped and the page scroll locked like any other overlay.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
 import type { CatalogLeague } from "../../types";
 import { useSetupLeagues } from "../../hooks";
 import { apiErrorMessage } from "./errors";
 import { useModalChrome } from "../modalChrome";
+import { Button, Loading, Notice, PanelFacts, SectionHead } from "../bs";
+import { everyGame, picksLine, plural, removedLine, sharedNoun } from "./model";
 import {
   EMPTY_SELECTION,
+  chosenLeagues,
   clearLeagueTeams,
   followAllIds,
   followedLeagues,
@@ -42,6 +49,7 @@ import {
 } from "./selection";
 import CountryStep from "./CountryStep";
 import LeagueStep from "./LeagueStep";
+import Picks from "./Picks";
 import TeamsStep from "./TeamsStep";
 import ReviewStep from "./ReviewStep";
 import SyncingStep from "./SyncingStep";
@@ -98,37 +106,6 @@ export interface Props {
 
 const NO_CLOSE = () => {};
 
-function StepIndicator({ current, steps }: { current: Step; steps: Step[] }) {
-  const index = steps.indexOf(current);
-  return (
-    // "Step 2 of 4 · Teams" rather than a lit dot: the dots alone showed
-    // progress without saying how much was left, which is the one thing a
-    // first-run wizard has to answer.
-    <div className="flex items-center gap-3">
-      <span className="sd-micro font-semibold uppercase tracking-wider text-zinc-500">
-        Step {index + 1} of {steps.length}
-      </span>
-      <span className="sd-meta font-medium text-zinc-200">
-        {STEP_TITLES[current]}
-      </span>
-      <div className="flex items-center gap-1.5" aria-hidden="true">
-        {steps.map((step, i) => (
-          <span
-            key={step}
-            className={
-              i === index
-                ? "h-1.5 w-5 rounded-full bg-amber-400"
-                : i < index
-                  ? "h-1.5 w-1.5 rounded-full bg-amber-400/50"
-                  : "h-1.5 w-1.5 rounded-full bg-zinc-700"
-            }
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export default function OnboardingWizard({
   mode,
   initial,
@@ -146,6 +123,11 @@ export default function OnboardingWizard({
   // First-run mode deliberately stays non-dismissible (ESC hits a no-op)
   // but still traps focus and locks scroll like every other overlay.
   const dialogRef = useModalChrome(close ?? NO_CLOSE);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const picksId = useId();
+  // Whether the list of picks is open in the bar, where there is no room to
+  // keep it on screen.
+  const [picksOpen, setPicksOpen] = useState(false);
   const leaguesQuery = useSetupLeagues();
   const catalog = useMemo(
     () => leaguesQuery.data?.leagues ?? [],
@@ -161,10 +143,12 @@ export default function OnboardingWizard({
   );
   const steps = useMemo(
     () =>
-      hasCountryStep
+      // Until the catalog says otherwise, all of them: the strip must not
+      // gain a step as it loads.
+      hasCountryStep || leaguesQuery.data === undefined
         ? ALL_STEPS
         : ALL_STEPS.filter((entry) => entry !== "countries"),
-    [hasCountryStep],
+    [hasCountryStep, leaguesQuery.data],
   );
 
   const [step, setStep] = useState<Step>(initial?.step ?? "countries");
@@ -190,6 +174,26 @@ export default function OnboardingWizard({
   );
 
   const pickLeagueIds = pickTeamLeagueIds(selection);
+  const chosen = chosenLeagues(selection);
+  const follows = followedLeagues(selection);
+  const removed = initial === undefined ? [] : removedFromSeed(initial, selection);
+  const leagueById = useMemo(
+    () => new Map(catalog.map((league) => [league.id, league])),
+    [catalog],
+  );
+  const leagueName = (leagueId: string) => leagueById.get(leagueId)?.name ?? leagueId;
+  const everything = (leagueId: string) => everyGame(leagueById.get(leagueId)?.sport);
+
+  // A new step starts at its top with its title focused, so it is announced
+  // and the arrow keys scroll it. Not on opening: the dialog has focus then.
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    setPicksOpen(false);
+    titleRef.current?.focus({ preventScroll: true });
+    if (dialogRef.current !== null) dialogRef.current.scrollTop = 0;
+  }, [step, dialogRef]);
 
   const toggleCountry = (code: string) => {
     setSelectedCountryCodes((current) =>
@@ -217,74 +221,238 @@ export default function OnboardingWizard({
     }
   };
 
+  const frame = {
+    dialogRef,
+    steps: {
+      names: steps.filter((entry) => entry !== "syncing").map((entry) => STEP_TITLES[entry]),
+      at: steps.indexOf(step),
+    },
+    onClose: mode === "manage" ? onClose : undefined,
+    closeDisabled: followPending,
+  };
+
+  if (step === "syncing") {
+    return (
+      <WizardFrame {...frame}>
+        <SyncingStep onDone={onComplete} />
+      </WizardFrame>
+    );
+  }
+
+  const noun = sharedNoun(pickLeagueIds, leagueById);
+  const title = {
+    countries: "Where do you watch?",
+    leagues: "Choose your leagues",
+    teams: `Pick your ${plural(noun)}`,
+    review: "Review your picks",
+  }[step];
+  const lead = {
+    countries:
+      "Pick the countries whose leagues you follow and the next step narrows to them. What belongs to no one country (the Champions League, the NBA, the tours) is offered either way.",
+    leagues: `You pick ${plural(noun)} next. “Follow all” takes a whole league, every game.`,
+    teams: "At least one, across the leagues you chose.",
+    review:
+      mode === "manage"
+        ? "SportsDash will follow exactly these. Everything you kept stays as it is."
+        : "SportsDash will follow these.",
+  }[step];
+
+  const back = {
+    countries: () => {
+      setSelectedCountryCodes([]);
+      setStep("leagues");
+    },
+    leagues: hasCountryStep ? () => setStep("countries") : undefined,
+    teams: () => setStep("leagues"),
+    review: () => setStep(pickLeagueIds.length > 0 ? "teams" : "leagues"),
+  }[step];
+  const forward = {
+    countries: {
+      run: () => setStep("leagues"),
+      ready: leaguesQuery.data !== undefined,
+    },
+    leagues: {
+      run: () => setStep(pickLeagueIds.length > 0 ? "teams" : "review"),
+      ready: selection.selectedLeagueIds.length > 0,
+    },
+    teams: {
+      run: () => setStep("review"),
+      // Whole leagues alone are enough once no other league is left here.
+      ready:
+        pickLeagueIds.length > 0 ? totalSelected(selection) > 0 : follows.length > 0,
+    },
+    review: {
+      run: () => void confirmFollow(),
+      ready: !followPending && follows.length > 0,
+    },
+  }[step];
+
+  const line = picksLine(selection, noun);
+  const reviewing = step === "review";
+  const listed = chosen.reduce((sum, { teams }) => sum + Math.max(teams.length, 1), 0);
+  // The country and league steps read the catalog; the teams step has its own.
+  const needsCatalog = step === "countries" || step === "leagues";
+
   return (
-    <WizardFrame
-      dialogRef={dialogRef}
-      indicator={<StepIndicator current={step} steps={steps} />}
-      onClose={mode === "manage" ? onClose : undefined}
-      closeDisabled={followPending}
-    >
-      {step === "countries" && (
-        <CountryStep
-          countries={countries}
-          leagues={catalog}
-          selectedCodes={selectedCountryCodes}
-          onToggle={toggleCountry}
-          onContinue={() => setStep("leagues")}
-          onSkip={() => {
-            setSelectedCountryCodes([]);
-            setStep("leagues");
-          }}
-        />
-      )}
-      {step === "leagues" && (
-        <LeagueStep
-          countryCodes={selectedCountryCodes}
-          rememberedIds={rememberedLeagueIds(selection)}
-          selectedIds={selection.selectedLeagueIds}
-          followAllIds={followAllIds(selection)}
-          onToggle={(leagueId) =>
-            setSelection((current) => toggleLeague(current, leagueId))
-          }
-          onToggleFollowAll={(leagueId) =>
-            setSelection((current) => toggleFollowAll(current, leagueId))
-          }
-          onBack={hasCountryStep ? () => setStep("countries") : undefined}
-          onContinue={() =>
-            setStep(pickLeagueIds.length > 0 ? "teams" : "review")
-          }
-        />
-      )}
-      {step === "teams" && (
-        <TeamsStep
-          leagueIds={pickLeagueIds}
-          teamsByLeague={selection.teamsByLeague}
-          seededTeamsByLeague={initial?.teamsByLeague}
-          onToggleTeam={(leagueId, team) =>
-            setSelection((current) => toggleTeam(current, leagueId, team))
-          }
-          onClearLeague={(leagueId) =>
-            setSelection((current) => clearLeagueTeams(current, leagueId))
-          }
-          totalSelected={totalSelected(selection)}
-          onBack={() => setStep("leagues")}
-          onContinue={() => setStep("review")}
-        />
-      )}
-      {step === "review" && (
-        <ReviewStep
-          mode={mode}
-          follows={followedLeagues(selection)}
-          removed={
-            initial === undefined ? [] : removedFromSeed(initial, selection)
-          }
-          pending={followPending}
-          error={followError}
-          onBack={() => setStep(pickLeagueIds.length > 0 ? "teams" : "leagues")}
-          onConfirm={() => void confirmFollow()}
-        />
-      )}
-      {step === "syncing" && <SyncingStep onDone={onComplete} />}
+    <WizardFrame {...frame}>
+      <div className="mx-auto flex w-full max-w-[80rem] flex-1 flex-col lg:flex-row lg:gap-6 lg:px-6">
+        <div className="min-w-0 flex-1 px-4 py-7 sm:px-6 lg:px-0">
+          <h1
+            ref={titleRef}
+            tabIndex={-1}
+            className="m-0 font-condensed text-[2.5rem] font-bold uppercase leading-[0.9] outline-none sm:text-[4rem]"
+          >
+            {title}
+          </h1>
+          <p className="m-0 mb-6 mt-2.5 max-w-prose text-pretty text-ink-2">{lead}</p>
+          {needsCatalog && leaguesQuery.isPending ? (
+            <Loading label="Loading the leagues" rows={8} />
+          ) : needsCatalog && leaguesQuery.data === undefined ? (
+            <Notice
+              title={STEP_TITLES[step]}
+              alert
+              action={{ label: "Retry", onClick: () => void leaguesQuery.refetch() }}
+            >
+              {`Couldn’t load the league catalog: ${apiErrorMessage(leaguesQuery.error)}`}
+            </Notice>
+          ) : (
+            <>
+              {step === "countries" && (
+                <CountryStep
+                  countries={countries}
+                  leagues={catalog}
+                  selectedCodes={selectedCountryCodes}
+                  onToggle={toggleCountry}
+                />
+              )}
+              {step === "leagues" && (
+                <LeagueStep
+                  leagues={catalog}
+                  countryCodes={selectedCountryCodes}
+                  rememberedIds={rememberedLeagueIds(selection)}
+                  selectedIds={selection.selectedLeagueIds}
+                  followAllIds={followAllIds(selection)}
+                  onToggle={(leagueId) =>
+                    setSelection((current) => toggleLeague(current, leagueId))
+                  }
+                  onToggleFollowAll={(leagueId) =>
+                    setSelection((current) => toggleFollowAll(current, leagueId))
+                  }
+                />
+              )}
+              {step === "teams" && (
+                <TeamsStep
+                  leagueIds={pickLeagueIds}
+                  leagues={leagueById}
+                  teamsByLeague={selection.teamsByLeague}
+                  seededTeamsByLeague={initial?.teamsByLeague}
+                  onToggleTeam={(leagueId, team) =>
+                    setSelection((current) => toggleTeam(current, leagueId, team))
+                  }
+                  onClearLeague={(leagueId) =>
+                    setSelection((current) => clearLeagueTeams(current, leagueId))
+                  }
+                />
+              )}
+              {reviewing && (
+                <ReviewStep
+                  follows={follows}
+                  removed={removed}
+                  leagueName={leagueName}
+                  everything={everything}
+                />
+              )}
+            </>
+          )}
+        </div>
+
+        {/* The bar at the foot of the screen, and from `lg` the column. */}
+        <div className="sticky bottom-0 z-10 flex-none lg:bottom-auto lg:top-[calc(4.25rem+3px)] lg:h-[calc(100dvh-4.25rem-3px)] lg:w-[21rem] lg:py-7">
+          <div className="flex max-h-full flex-col bg-sheet">
+            <SectionHead
+              title={reviewing ? "In all" : "Your picks"}
+              note={reviewing ? undefined : line || undefined}
+              className={picksOpen && !reviewing ? "" : "max-lg:hidden"}
+            />
+            <div
+              id={picksId}
+              className={
+                "min-h-0 overflow-y-auto border-rule max-lg:max-h-[50dvh] lg:border-x " +
+                (picksOpen && !reviewing ? "" : "max-lg:hidden")
+              }
+            >
+              {reviewing ? (
+                <PanelFacts
+                  rows={[
+                    { label: "Following", value: line || "Nothing yet" },
+                    ...(removed.length === 0
+                      ? []
+                      : [{ label: "Unfollowing", value: removedLine(removed) }]),
+                  ]}
+                />
+              ) : (
+                <Picks
+                  chosen={chosen}
+                  leagueName={leagueName}
+                  everything={everything}
+                  onRemoveLeague={(leagueId) =>
+                    setSelection((current) => toggleLeague(current, leagueId))
+                  }
+                  onRemoveTeam={(leagueId, team) =>
+                    setSelection((current) => toggleTeam(current, leagueId, team))
+                  }
+                />
+              )}
+            </div>
+            <div className="border-t-[3px] border-ink px-4 py-3 sm:px-6 lg:border-x lg:border-b lg:border-t-2 lg:border-x-rule lg:border-b-rule lg:p-4">
+              {reviewing && followError !== null && (
+                <p role="alert" className="m-0 mb-3 font-medium text-alert [overflow-wrap:anywhere]">
+                  Couldn’t save your picks: {followError}
+                </p>
+              )}
+              <div className="flex items-center gap-3">
+                {back !== undefined && (
+                  <Button onClick={back} disabled={followPending}>
+                    {step === "countries" ? "Skip" : "Back"}
+                  </Button>
+                )}
+                <div className="min-w-0 flex-1 text-right text-sm leading-tight lg:hidden">
+                  {reviewing ? (
+                    <span className="text-ink-2">
+                      {line}
+                      {removed.length > 0 && (
+                        <span className="block font-semibold text-alert">
+                          Unfollows {removedLine(removed)}
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    listed > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={picksOpen}
+                        aria-controls={picksId}
+                        onClick={() => setPicksOpen((open) => !open)}
+                        className="bs-link cursor-pointer"
+                      >
+                        {picksOpen ? "Hide your picks" : `See your picks: ${listed}`}
+                      </button>
+                    )
+                  )}
+                </div>
+                <Button
+                  variant="solid"
+                  onClick={forward.run}
+                  disabled={!forward.ready}
+                  className="lg:flex-1"
+                >
+                  {!reviewing ? "Continue" : followPending ? "Saving…" : "Confirm"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </WizardFrame>
   );
 }

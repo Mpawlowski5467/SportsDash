@@ -21,7 +21,8 @@ flowchart LR
     goals["Shipped in 1.6.0<br/>goals on a match clock<br/>whole-season Golden Boot"]:::done
 
     subgraph redesign["Finish the redesign"]
-        surfaces["Box score · team profile<br/>setup wizard · loaders"]
+        surfaces["Box score · team page<br/>setup wizard · loaders"]:::done
+        trailer["Re-shoot the trailer's<br/>Map scene"]
     end
 
     subgraph verify["Verify in the wild"]
@@ -45,6 +46,7 @@ flowchart LR
     shipped --> redrawn
     redrawn --> goals
     goals --> surfaces
+    surfaces --> trailer
     shipped --> race
     shipped --> roster
     race --> signing
@@ -66,6 +68,19 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **The rest of the redesign** (2026-12-27, not released yet) — a box score,
+  a tournament's board and a team's page open as one panel down the right
+  side. A team page gains its record and place in the table, and says "23–8"
+  for a basketball club nobody follows, where it used to say "23–0–8". The
+  setup wizard keeps a running list of the picks beside every step and puts
+  what a save would unfollow first. The loaders, the idle clock and the
+  error notice follow the theme; the end of setup no longer shows a made-up
+  percentage. The old colour ramp, two font families and twelve unused
+  files are gone, and `zinc-` is nowhere in `frontend/src`. Checked in every
+  theme and with a dark, a strong and a pale team colour, at desktop and
+  phone width, by keyboard, and in the whole app on real data. Not checked:
+  the Mac app's own web view, and touch on a real phone. Known gap: soccer's
+  leaders carry ESPN's own short codes ("71 ACPASS").
 - **Jordan and the United States at home on the Map** (2026-12-27, 1.6.5) —
   the last two of the 48 World Cup nations without a home pin. No source has
   a ground for them: "Jordan" finds the old Formula 1 team, which had even put
@@ -619,39 +634,19 @@ for a live sighting.
   build (`scripts/build-desktop.sh`). See [docs/desktop.md](docs/desktop.md).
 - **Branded app icon** generated from the SportsDash logo.
 
-## 🚧 In progress — the rest of the redesign
+## 🚧 In progress — the redesign's last loose end
 
-The Box Score look (top of the list above) covers the shell and all seven
-tabs. What is left, in the order it is planned:
+Every surface now has the Box Score look: the seven tabs, the Map, and the
+panels, wizard, loaders and idle clock (see the top of the list above). The
+rules are in [docs/CONTRACTS.md](docs/CONTRACTS.md) under the "Box Score"
+sections.
 
-- ~~**The Map**~~ — ✅ built (2026-12-26): an atlas of its own that opens
-  into streets and 3D buildings, team-code pins, the controls above it and
-  one panel beside it. The rules are in
-  [docs/CONTRACTS.md](docs/CONTRACTS.md) under "Box Score: the Map". Checked
-  in a browser on a recorded evening, in every theme and at phone width, and
-  in the Mac app's own web view on live data (2026-12-26): twenty whole
-  leagues, a flight, the tour, and ten minutes on a live game, whose score
-  moved with the score line and whose pin was never redrawn. Not checked: a
-  long day left running, and touch on a real phone.
-- **The surfaces the mockups never drew** — the box score and tournament
-  leaderboard modals, the team profile, the setup wizard, the loaders and
-  the kiosk clock. They take the tokens and the shared pieces; changing
-  their layout is a separate decision. When the last of them is done the
-  legacy ramp in `index.css` goes, and with it the old shared pieces
-  nothing uses any more (`RosterView` is already imported nowhere).
-  *Verify:* delete the ramp, and `grep -rE 'zinc-[0-9]' frontend/src`
-  finds nothing (21 component files today). Then open each surface in
-  every theme, Team included, once with a dark team colour and once with
-  a pale one: a box score on a game in progress, a golf and a race
-  leaderboard, a team profile with its roster, the wizard from countries
-  through review, the boot splash, the kiosk idle clock.
-- **The pictures of them** — the README shows nothing of the team profile
-  or the setup wizard, because a screenshot of the old layout beside the
-  new one read as two apps. The trailer's Map scene is the one place the
-  old Map is still on show.
-  *Verify:* add the shots to `frontend/scripts/capture-screenshots.mjs`,
-  run it, re-shoot the trailer's Map scene, and read the README top to
-  bottom: every surface has a picture and none shows the old layout.
+- **The trailer's Map scene** is the one place the old Map is still on show.
+  The README's pictures are current, the box score, team page and setup
+  included. The team page's has no squad or news: that evening's recording
+  does not hold them.
+  *Verify:* re-shoot the scene, then read the README top to bottom: nothing
+  shows the old layout.
 
 ## 🎯 Near-term — distribution & packaging
 

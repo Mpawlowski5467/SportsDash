@@ -113,21 +113,30 @@ export function totalSelected(state: SelectionState): number {
 }
 
 /**
+ * Every selected league with what is picked in it so far: the running list
+ * beside the steps. One with no picks yet is in it, since that is the league
+ * the user has just chosen; nothing that saves may read this.
+ */
+export function chosenLeagues(state: SelectionState): LeagueFollow[] {
+  return state.selectedLeagueIds.map((leagueId) => {
+    const followAll = isFollowAll(state, leagueId);
+    return {
+      leagueId,
+      followAll,
+      teams: followAll ? [] : (state.teamsByLeague[leagueId] ?? []),
+    };
+  });
+}
+
+/**
  * What the state follows: each selected league, in whole or by its picks.
  * A pick-teams league with no picks follows nothing and is left out — the
  * backend rejects a selection that is neither.
  */
 export function followedLeagues(state: SelectionState): LeagueFollow[] {
-  return state.selectedLeagueIds
-    .map((leagueId): LeagueFollow => {
-      const followAll = isFollowAll(state, leagueId);
-      return {
-        leagueId,
-        followAll,
-        teams: followAll ? [] : (state.teamsByLeague[leagueId] ?? []),
-      };
-    })
-    .filter((follow) => follow.followAll || follow.teams.length > 0);
+  return chosenLeagues(state).filter(
+    (follow) => follow.followAll || follow.teams.length > 0,
+  );
 }
 
 /** The body of `POST /setup/follow` for the state as it stands. */

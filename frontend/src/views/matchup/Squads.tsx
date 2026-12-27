@@ -11,7 +11,7 @@ const NUMERAL = "font-condensed text-lg font-semibold leading-6 tabular-nums";
  * defence, midfield, attack). A side with no stored squad says so, as the
  * old view did, so the two halves stay balanced.
  */
-function SideLineup({
+export function SideLineup({
   game,
   side,
   lineup,
@@ -140,13 +140,7 @@ function SideLineup({
  * tables: every player, role, shirt number, batting order, formation and
  * bench the old view showed, with its disclaimer beside the tab and its
  * "lineup unavailable" line for a side with no stored squad.
- *
- * The shared LineupView (still used by the game detail modal) is not
- * embedded here. On this page its jersey badges and team chips measured
- * 2.2:1 to 3.5:1, its type is 9px and 11px set in px, and its pitch is an
- * illustration in colours of its own; none of that holds in four themes
- * or at kiosk scale. Left out with it: the pitch drawing and the round
- * headshots.
+ * The box score panel shows the same tables (`SideLineup`).
  */
 export function Lineups({ game, lineup }: { game: Game; lineup: GameLineup }) {
   return (

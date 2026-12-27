@@ -1,53 +1,35 @@
 import SportsDashBall from "../logo/SportsDashBall";
 
-/**
- * Prompt 1 — the everyday spinner. The detailed ball mark rolling 360°
- * continuously. The non-linear easing (cubic-bezier(.5,.15,.5,.85), in
- * index.css `.sd-roll`) gives it a real "roll" rather than a flat mechanical
- * spin. Respects prefers-reduced-motion by freezing on the static mark.
- */
-
 export interface SportsDashSpinnerProps {
-  /** Diameter of the mark in px. Defaults to 120. */
+  /** Diameter of the mark in px. */
   size?: number;
-  /** Optional caption underneath (Space Mono, uppercase). e.g. "LOADING". */
+  /** What it says under the mark, and to a screen reader. */
   label?: string;
   className?: string;
 }
 
+/**
+ * The everyday spinner: the mark rolling, on an uneven easing (`.sd-roll` in
+ * index.css) that gives it a real roll rather than a flat mechanical spin.
+ * With motion reduced it stands still.
+ */
 export default function SportsDashSpinner({
-  size = 120,
-  label,
+  size = 88,
+  label = "Loading",
   className,
 }: SportsDashSpinnerProps) {
   return (
     <div
       role="status"
-      aria-label={label ?? "Loading"}
-      className={className}
-      style={{
-        display: "inline-flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 14,
-      }}
+      className={
+        "inline-flex flex-col items-center gap-3.5" +
+        (className ? ` ${className}` : "")
+      }
     >
-      <span className="sd-roll" style={{ display: "inline-flex", lineHeight: 0 }}>
-        <SportsDashBall size={size} variant="detailed" />
+      <span className="sd-roll inline-flex">
+        <SportsDashBall size={size} />
       </span>
-      {label != null ? (
-        <span
-          style={{
-            fontFamily: "var(--sd-font-mono)",
-            fontSize: 12,
-            textTransform: "uppercase",
-            letterSpacing: "0.14em",
-            color: "#8A877C",
-          }}
-        >
-          {label}
-        </span>
-      ) : null}
+      <span className="bs-label">{label}</span>
     </div>
   );
 }

@@ -1,240 +1,162 @@
-import { useId } from "react";
-
-import { formatShortDate } from "../lib/time";
+import { useTeams } from "../hooks";
+import { formatShortDate, localDateKey, longDay } from "../lib/time";
 import type { LeaderRow, SportEvent } from "../types";
-import { NEUTRAL_FALLBACK_COLOR } from "./GameRow";
-import Portal from "./Portal";
-import { useModalChrome } from "./modalChrome";
+import { FollowMark, PanelFacts, PanelNote, SidePanel, SpotChip } from "./bs";
 
-/** Date span label: single day, or "Jun 12 – Jun 15" across a tournament. */
+/** "Sunday, June 14", or "Jun 12 to Jun 15" across a tournament. */
 function spanLabel(event: SportEvent): string {
-  const start = formatShortDate(event.start_time);
-  if (event.end_time === null) return start;
-  const end = formatShortDate(event.end_time);
-  return start === end ? start : `${start} – ${end}`;
+  const { start_time: start, end_time: end } = event;
+  if (end === null || localDateKey(start) === localDateKey(end)) {
+    return longDay(start);
+  }
+  return `${formatShortDate(start)} to ${formatShortDate(end)}`;
 }
 
-/** Phase-appropriate status pill for a leaderboard event. */
-function EventStatus({ event }: { event: SportEvent }) {
-  if (event.phase === "in_progress") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-400">
-        <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
-          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-500" />
-        </span>
-        <span className="uppercase tracking-wide">
-          {event.round_label || "LIVE"}
-        </span>
-      </span>
-    );
+/** Where the event stands, in the words of its own sport when it is on. */
+function standing(event: SportEvent): string {
+  switch (event.phase) {
+    case "in_progress":
+      return event.round_label || "Under way";
+    case "final":
+      return "Final";
+    case "scheduled":
+      return "Upcoming";
+    case "postponed":
+      return "Postponed";
+    default:
+      return "Canceled";
   }
-  if (event.phase === "final") {
-    return (
-      <span className="inline-flex items-center rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-300">
-        FINAL
-      </span>
-    );
-  }
-  if (event.phase === "scheduled") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-        Upcoming
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center rounded-full bg-zinc-800/50 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-500">
-      {event.phase === "postponed" ? "PPD" : "CANC"}
-    </span>
-  );
-}
-
-/** Score colored by sign: red under par, zinc at/over par. */
-function ScoreText({ score }: { score: string }) {
-  const trimmed = score.trim();
-  const under = trimmed.startsWith("-");
-  const over = trimmed.startsWith("+");
-  return (
-    <span
-      className={
-        "tabular-nums font-semibold " +
-        (under ? "text-emerald-400" : over ? "text-zinc-300" : "text-zinc-200")
-      }
-    >
-      {trimmed || "—"}
-    </span>
-  );
 }
 
 /**
- * Full leaderboard table for an event. A non-null `player_id` IS a followed
- * athlete (the backend contract — the scheduler rewrites the id, else
- * nulls it); `followedColor` only tints the highlight, falling back to the
- * neutral chip gray for athletes without a team color (racing drivers).
+ * The whole board. A non-null `player_id` IS a followed athlete (the backend
+ * contract: the scheduler rewrites the row's id, else nulls it), and that
+ * row is set in ink, as your team's row is in a table.
  */
-function LeaderboardTable({
-  event,
-  followedColor,
-}: {
-  event: SportEvent;
-  // player_id -> team color of a followed athlete on this board.
-  followedColor: Record<string, string>;
-}) {
-  if (event.leaderboard.length === 0) {
-    return (
-      <p className="px-3 py-4 text-sm text-zinc-500">
-        Leaderboard not available yet.
-      </p>
-    );
-  }
+function Board({ rows }: { rows: readonly LeaderRow[] }) {
+  // Golf's detail is a hole ("F", "16"); racing's is a line of text
+  // ("Winner · Corvane Works · #7 · Grid 2"), which goes under the name.
+  const stacked = rows.some((row) => (row.detail ?? "").length > 8);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
-        <thead>
-          <tr className="border-b border-zinc-800 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-            <th className="w-12 px-3 py-1.5 font-semibold">Pos</th>
-            <th className="px-3 py-1.5 font-semibold">Player</th>
-            <th className="w-20 px-3 py-1.5 text-right font-semibold">Score</th>
-            <th className="w-24 px-3 py-1.5 text-right font-semibold">Detail</th>
-          </tr>
-        </thead>
-        <tbody>
-          {event.leaderboard.map((row: LeaderRow, idx) => {
-            const color =
-              row.player_id !== null
-                ? (followedColor[row.player_id] ?? NEUTRAL_FALLBACK_COLOR)
-                : undefined;
-            const followed = color !== undefined;
-            return (
-              <tr
-                key={`${row.player_id ?? row.name}-${idx}`}
-                className="border-b border-zinc-800/60 last:border-0"
-                style={
-                  followed
-                    ? {
-                        backgroundColor: color + "26", // ~15% alpha
-                        boxShadow: `inset 3px 0 0 0 ${color}`,
-                      }
-                    : undefined
+    <table className="w-full border-collapse border-t-2 border-ink tabular-nums">
+      <thead>
+        <tr className="bs-label text-left">
+          <th scope="col" className="w-16 py-2 pl-5 pr-2 font-semibold">
+            Pos
+          </th>
+          <th scope="col" className="p-2 font-semibold">
+            Name
+          </th>
+          <th
+            scope="col"
+            className={"w-20 py-2 pl-2 text-right font-semibold " + (stacked ? "pr-5" : "pr-2")}
+          >
+            Score
+          </th>
+          {!stacked && (
+            <th scope="col" className="w-20 py-2 pl-2 pr-5 text-right font-semibold">
+              Detail
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, index) => {
+          const followed = row.player_id !== null;
+          return (
+            <tr
+              key={`${row.player_id ?? row.name}-${index}`}
+              className={
+                "border-t border-hair" + (followed ? " bs-inverse font-bold" : "")
+              }
+            >
+              <td
+                className={
+                  "py-2 pl-5 pr-2 font-condensed text-lg font-bold leading-6 " +
+                  (followed ? "text-ink" : "text-muted")
                 }
               >
-                <td className="px-3 py-1.5 tabular-nums text-zinc-400">
-                  {row.position_label || row.position}
-                </td>
-                <td className="px-3 py-1.5">
-                  <span className="flex items-center gap-2">
-                    {followed && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: color }}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span
-                      className={followed ? "font-semibold text-zinc-100" : "text-zinc-200"}
-                    >
-                      {row.name}
-                    </span>
+                {row.position_label || row.position}
+              </td>
+              <th
+                scope="row"
+                className={
+                  "p-2 text-left [overflow-wrap:anywhere] " +
+                  (followed ? "font-bold" : "font-medium")
+                }
+              >
+                {row.name}
+                {followed && <FollowMark label="Followed" className="ml-2.5" />}
+                {stacked && row.detail !== null && row.detail !== "" && (
+                  <span className="block text-sm font-normal text-ink-2">
+                    {row.detail}
                   </span>
-                </td>
-                <td className="px-3 py-1.5 text-right">
-                  <ScoreText score={row.score} />
-                </td>
-                <td className="px-3 py-1.5 text-right tabular-nums text-zinc-400">
+                )}
+              </th>
+              {/* The sign carries the meaning; under par is not coloured. */}
+              <td
+                className={
+                  "whitespace-nowrap py-2 pl-2 text-right font-condensed text-[1.375rem] font-bold leading-6 " +
+                  (stacked ? "pr-5" : "pr-2")
+                }
+              >
+                {row.score.trim() || "—"}
+              </td>
+              {!stacked && (
+                <td className="py-2 pl-2 pr-5 text-right text-sm text-ink-2">
                   {row.detail ?? ""}
                 </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+              )}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
 /**
- * On-demand leaderboard drill-down for a single tournament event. Mirrors the
- * GameDetailModal pattern: a full-screen dark overlay with the event header
- * (name, date span, venue, status) and the full Pos / Player / Score / Detail
- * leaderboard as its body. The caller (Today's event grid) owns the open state
- * and mounts this with the already-loaded `event`, so no extra fetch is needed.
- * Followed athletes' rows are highlighted, tinted by their team color when
- * one exists. Closes on ESC or a backdrop click.
+ * A tournament's or a race's leaderboard, in the side panel the box score
+ * uses. The caller owns the open state and mounts this with the event it has
+ * already loaded, so nothing more is fetched.
  */
 export default function EventLeaderboardModal({
   event,
-  followedColor,
   onClose,
 }: {
   event: SportEvent;
-  // player_id -> team color of a followed athlete on this board.
-  followedColor: Record<string, string>;
   onClose: () => void;
 }) {
-  const titleId = useId();
-
-  const dialogRef = useModalChrome(onClose);
-
+  const league = useTeams().data?.leagues.find(
+    (entry) => entry.id === event.league_id,
+  )?.name;
   return (
-    <Portal>
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      onClick={onClose}
+    <SidePanel
+      label={`${event.name} leaderboard`}
+      title="Leaderboard"
+      note={league}
+      onClose={onClose}
     >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl outline-none"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-start gap-3 border-b border-zinc-800 px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <h2
-              id={titleId}
-              className="truncate text-base font-semibold text-zinc-100"
-            >
-              {event.name}
-            </h2>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500">
-              <span>{spanLabel(event)}</span>
-              {event.venue !== null && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate">{event.venue}</span>
-                </>
-              )}
-            </div>
-          </div>
-          <EventStatus event={event} />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 -mt-1 shrink-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              className="h-4 w-4"
-              aria-hidden="true"
-            >
-              <path d="M5 5l10 10M15 5L5 15" />
-            </svg>
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto py-1">
-          <LeaderboardTable event={event} followedColor={followedColor} />
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-tint px-5 py-2">
+        <span className="inline-flex items-center gap-2.5 font-condensed text-[1.375rem] font-bold uppercase leading-none">
+          {event.phase === "in_progress" && <SpotChip>Live</SpotChip>}
+          {standing(event)}
+        </span>
+        <span className="text-sm text-ink-2">{spanLabel(event)}</span>
       </div>
-    </div>
-    </Portal>
+      <p className="m-0 px-5 py-4 font-condensed text-[1.875rem] font-bold uppercase leading-none [overflow-wrap:anywhere] sm:text-[2.25rem]">
+        {event.name}
+      </p>
+      {event.venue !== null && event.venue !== "" && (
+        <div className="border-t border-hair">
+          <PanelFacts rows={[{ label: "Venue", value: event.venue }]} />
+        </div>
+      )}
+      {event.leaderboard.length === 0 ? (
+        <PanelNote>The leaderboard is not available yet.</PanelNote>
+      ) : (
+        <Board rows={event.leaderboard} />
+      )}
+    </SidePanel>
   );
 }

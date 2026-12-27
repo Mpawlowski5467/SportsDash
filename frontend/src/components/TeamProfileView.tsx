@@ -1,40 +1,60 @@
+import { useState, type ReactNode } from "react";
 
-import { useState } from "react";
-
-import type { Game, NewsItem, Player, Sport } from "../types";
 import {
   useFollowPlayer,
   usePlayerFollows,
   useTeams,
   useUnfollowPlayer,
 } from "../hooks";
-import { formatShortDate, relativeTime } from "../lib/time";
-import Portal from "./Portal";
-import { useModalChrome } from "./modalChrome";
-import TeamLogo from "./TeamLogo";
-import PlayerAvatar from "./PlayerAvatar";
+import { fightMethodLabel, fightResultOf } from "../lib/fight";
+import { countOf, isIndividualSport, showsScore, sportWords } from "../lib/labels";
+import { formatShortDate, formatTime, longDay, relativeTime } from "../lib/time";
+import type { Game, NewsItem, Player, Sport } from "../types";
+import { venueParts } from "../views/map/model";
+import { IdentityContext, SideBlock } from "../views/matchup/parts";
+import { headlineOf } from "../views/news/model";
+import type { Outcome } from "../views/today/model";
+import {
+  Button,
+  FormStrip,
+  Loading,
+  OutcomeSquare,
+  PanelBand,
+  PanelFacts,
+  PanelNote,
+  SidePanel,
+  SpotChip,
+  TeamBlock,
+} from "./bs";
 import { useMapFocus } from "./MapFocusContext";
-
-export type Outcome = "W" | "L" | "D";
+import {
+  NO_PLAYER_FOLLOW_SPORTS,
+  bareAthleteId,
+  opponentOf,
+  ownSide,
+  resultOf,
+  runRecord,
+  type SeasonLine,
+} from "./team/model";
+import { useLeagueIdentify } from "./useLeagueIdentify";
 
 /**
- * Normalized, presentation-ready profile for ONE team — built by either the
- * followed-team loader or the competition-nation loader, so clubs and nations
- * share the exact same rich view.
+ * Normalized, presentation-ready profile for ONE team, built by either the
+ * followed-team loader or the competition-nation loader, so clubs and
+ * nations share the same page.
  */
 export interface TeamProfile {
   name: string;
   abbreviation: string | null;
-  logoUrl: string | null;
   color: string | null;
+  leagueId: string;
+  sport: Sport | null;
   subtitle: string; // league name, or group ("Group C")
-  rank: number | null;
-  record: string | null; // "W-D-L"
-  points: number | null;
-  form: Outcome[]; // most-recent first, up to 5
+  /** From the league's table; null without a row in one. */
+  season: SeasonLine | null;
   nextMatch: Game | null;
-  fixtures: Game[]; // upcoming
-  results: Game[]; // recent, newest-first
+  fixtures: Game[]; // upcoming, the next match first
+  results: Game[]; // recent, newest first
   roster: Player[]; // [] for nations
   news: NewsItem[]; // [] for nations
   stadium: {
@@ -49,47 +69,413 @@ export interface TeamProfile {
   founded: number | null; // founding year
 }
 
-const FORM_CHIP: Record<Outcome, string> = {
-  W: "bg-emerald-500/20 text-emerald-300",
-  L: "bg-red-500/20 text-red-300",
-  D: "bg-zinc-600/40 text-zinc-300",
-};
+/** How many results the form strip beside the record shows. */
+const FORM_SHOWN = 5;
+/** How much of a squad is open before "Show all". */
+const SQUAD_SHOWN = 8;
 
 /**
- * Sports whose "teams" are individual athletes (or, for golf, Events) — they
- * have no roster players to follow, so the follow star never renders for
- * them. Shared with RosterView, which shows the same star full-size.
+ * A team's or a nation's page, in the side panel the box score uses: who it
+ * is and how it is doing, its next match, then its games, squad, news and
+ * ground, each part only when there is something for it.
  */
-export const NO_PLAYER_FOLLOW_SPORTS: ReadonlySet<Sport> = new Set([
-  "tennis",
-  "mma",
-  "golf",
-  "racing",
-]);
+export default function TeamProfileView({
+  profile,
+  isLoading,
+  isError,
+  onRetry,
+  onClose,
+}: {
+  profile: TeamProfile | null;
+  isLoading: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const identify = useLeagueIdentify(profile?.leagueId);
+  return (
+    <SidePanel
+      label={profile?.name ?? "Team page"}
+      title="Team page"
+      note={profile?.subtitle || undefined}
+      onClose={onClose}
+    >
+      {profile !== null && !isLoading ? (
+        <IdentityContext.Provider value={identify}>
+          {/* Keyed by team, so another team's page starts folded up again. */}
+          <Page key={profile.name} profile={profile} onClose={onClose} />
+        </IdentityContext.Provider>
+      ) : isError || !isLoading ? (
+        <PanelNote onRetry={onRetry}>Couldn’t load this team.</PanelNote>
+      ) : (
+        <Loading label="Loading the team page">
+          <div className="flex items-center gap-4 px-5 py-5">
+            <span className="h-16 w-16 bg-hair" />
+            <span className="h-9 w-56 bg-hair" />
+          </div>
+          <div className="h-28 border-t border-hair bg-tint" />
+          {Array.from({ length: 6 }, (_, index) => (
+            <div key={index} className="h-11 border-t border-hair" />
+          ))}
+        </Loading>
+      )}
+    </SidePanel>
+  );
+}
 
-/** Roster ids are provider-prefixed ("espn:4711294"); follows key on the bare id. */
-export function bareAthleteId(playerId: string): string {
-  return playerId.startsWith("espn:") ? playerId.slice(5) : playerId;
+function Page({ profile, onClose }: { profile: TeamProfile; onClose: () => void }) {
+  const { stadium, nextMatch } = profile;
+  // The next match has a block of its own above the list.
+  const fixtures = profile.fixtures.filter((game) => game.id !== nextMatch?.id);
+  const ground = stadium?.venue ? venueParts(stadium.venue, stadium.location) : null;
+  const under = [profile.season?.place, ground?.title].filter(Boolean).join(" · ");
+  const about = profile.description !== null || profile.founded !== null;
+  const empty =
+    profile.fixtures.length === 0 &&
+    profile.results.length === 0 &&
+    profile.roster.length === 0 &&
+    profile.news.length === 0 &&
+    ground === null;
+
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-3 px-5 py-5 sm:gap-4">
+        <TeamBlock
+          name={profile.name}
+          abbreviation={profile.abbreviation}
+          color={profile.color}
+          size={64}
+          className="max-sm:h-11 max-sm:w-11 max-sm:text-lg"
+        />
+        <div className="min-w-0">
+          <p className="m-0 font-condensed text-[1.75rem] font-bold uppercase leading-[0.95] [overflow-wrap:anywhere] sm:text-[2.25rem]">
+            {profile.name}
+          </p>
+          {under !== "" && <p className="m-0 mt-1 text-sm text-ink-2">{under}</p>}
+        </div>
+      </div>
+      <Standing profile={profile} />
+      {nextMatch !== null && (
+        <NextMatch game={nextMatch} name={profile.name} onClose={onClose} />
+      )}
+      {fixtures.length > 0 && (
+        <Part title="Fixtures">
+          <GameList games={fixtures} name={profile.name} />
+        </Part>
+      )}
+      {profile.results.length > 0 && (
+        <Part title="Results" summary="Newest first">
+          <GameList games={profile.results} name={profile.name} played />
+        </Part>
+      )}
+      {profile.roster.length > 0 && <Squad profile={profile} />}
+      {profile.news.length > 0 && (
+        <Part title="News">
+          <News items={profile.news} />
+        </Part>
+      )}
+      {stadium !== null && ground !== null && (
+        <Part title="Stadium">
+          {stadium.imageUrl !== null && <GroundPhoto src={stadium.imageUrl} />}
+          <PanelFacts
+            rows={[
+              { label: "Home", value: ground.title },
+              ...(ground.place === null ? [] : [{ label: "Place", value: ground.place }]),
+              ...(stadium.capacity === null
+                ? []
+                : [{ label: "Capacity", value: stadium.capacity.toLocaleString("en-US") }]),
+            ]}
+          />
+          {stadium.description !== null && (
+            <Prose text={stadium.description} source="thesportsdb" of="the stadium" ruled />
+          )}
+        </Part>
+      )}
+      {about && (
+        <Part
+          title="About"
+          summary={profile.founded === null ? undefined : `Founded ${profile.founded}`}
+        >
+          {profile.description !== null && (
+            <Prose
+              text={profile.description}
+              source={profile.descriptionSource}
+              of={profile.name}
+            />
+          )}
+        </Part>
+      )}
+      {empty && (
+        <PanelNote>No games, squad or news available right now.</PanelNote>
+      )}
+    </>
+  );
+}
+
+function Part({
+  title,
+  summary,
+  children,
+}: {
+  title: string;
+  summary?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title}>
+      <PanelBand title={title} summary={summary} />
+      {children}
+    </section>
+  );
 }
 
 /**
- * Ghost star toggle for following one player, shared by the roster surfaces
- * (RosterView's table, this panel's roster list) so the affordance reads the
- * same everywhere; `compact` tightens it for dense list rows. Disabled while
- * its own mutation is in flight — the follows-cache invalidation flips it.
+ * How the team is doing: the season's record from its table and its last
+ * five results. Without a row in a table (a cup, a table not loaded) the
+ * record is that of the results on the page, and says so.
  */
-export function FollowStarButton({
+function Standing({ profile }: { profile: TeamProfile }) {
+  const results = profile.results
+    .map((game) => resultOf(game, profile.name))
+    .filter((result): result is Outcome => result !== null);
+  const { season } = profile;
+  if (!season?.record && results.length === 0) return null;
+  const words = sportWords(profile.sport ?? undefined);
+  const figure = season?.record
+    ? { value: season.record, label: season.span }
+    : {
+        value: runRecord(results, profile.sport),
+        label: `in the last ${countOf(results.length, words)}`,
+      };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-hair px-5 py-3">
+      <span className="flex items-baseline gap-2.5">
+        <span className="font-condensed text-[2rem] font-bold leading-none tabular-nums">
+          {figure.value}
+        </span>
+        <span className="text-sm text-ink-2">
+          {[figure.label, season?.points == null ? null : `${season.points} pts`]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </span>
+      {results.length > 0 && (
+        <FormStrip
+          results={results.slice(0, FORM_SHOWN)}
+          label={`${profile.name}, newest first`}
+        />
+      )}
+    </div>
+  );
+}
+
+/** "vs" at home, "at" away; two people always meet "vs". */
+function meets(game: Game, name: string): "vs" | "at" {
+  return isIndividualSport(game.sport) || ownSide(game, name) === "home" ? "vs" : "at";
+}
+
+/** The next match, and the way to it on the Map. */
+function NextMatch({
+  game,
+  name,
+  onClose,
+}: {
+  game: Game;
+  name: string;
+  onClose: () => void;
+}) {
+  const { requestFocus } = useMapFocus();
+  const opponent = opponentOf(game, name);
+  const live = game.phase === "in_progress";
+  const title = live ? "Playing now" : "Next match";
+  const showOnMap = () => {
+    const side = ownSide(game, name);
+    requestFocus({
+      gameId: game.id,
+      venue: game.venue,
+      teamId: game[side].team_id,
+      isHome: side === "home",
+    });
+    onClose();
+  };
+  return (
+    <section
+      aria-label={title}
+      className="flex flex-col gap-3 border-t-2 border-ink bg-tint px-5 py-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h3 className="bs-label m-0">{title}</h3>
+        {live && <SpotChip>Live</SpotChip>}
+      </div>
+      <div className="flex items-center gap-3">
+        <SideBlock side={opponent} leagueId={game.league_id} size={52} />
+        <div className="min-w-0">
+          <p className="m-0 font-condensed text-[1.625rem] font-bold uppercase leading-none [overflow-wrap:anywhere]">
+            {meets(game, name)} {opponent.name}
+          </p>
+          <p className="m-0 mt-1 text-sm text-ink-2">
+            {longDay(game.start_time)}, {formatTime(game.start_time)}
+            {game.venue ? ` · ${venueParts(game.venue).title}` : ""}
+          </p>
+        </div>
+      </div>
+      <div>
+        <Button onClick={showOnMap}>View on map</Button>
+      </div>
+    </section>
+  );
+}
+
+/** Fixtures with their times, or results with the team's own score first. */
+function GameList({
+  games,
+  name,
+  played = false,
+}: {
+  games: readonly Game[];
+  name: string;
+  played?: boolean;
+}) {
+  // One width for every score in the list, so the squares beside them line up.
+  const wide = games.some(
+    (game) => Math.max(game.home.score ?? 0, game.away.score ?? 0) > 99,
+  );
+  return (
+    <ul className="m-0 list-none p-0">
+      {games.map((game) => {
+        const opponent = opponentOf(game, name);
+        const own = game[ownSide(game, name)];
+        const result = played ? resultOf(game, name) : null;
+        const fight = played ? fightResultOf(game) : null;
+        return (
+          <li
+            key={game.id}
+            className="flex items-center gap-2.5 border-t border-hair px-5 py-2.5 first:border-t-0 sm:gap-3"
+          >
+            <span className="w-[3.25rem] flex-none font-condensed text-lg font-bold uppercase leading-none tabular-nums sm:w-[4.25rem]">
+              {formatShortDate(game.start_time)}
+            </span>
+            <span className="bs-label w-[1.125rem] flex-none sm:w-[1.375rem]">
+              {meets(game, name)}
+            </span>
+            <SideBlock side={opponent} leagueId={game.league_id} />
+            <span className="min-w-0 flex-1 font-semibold leading-tight [overflow-wrap:break-word]">
+              {opponent.name}
+            </span>
+            {!played ? (
+              <span className="flex-none text-sm text-ink-2 tabular-nums">
+                {game.phase === "in_progress" ? "Live" : formatTime(game.start_time)}
+              </span>
+            ) : (
+              <>
+                {result !== null && <OutcomeSquare result={result} className="flex-none" />}
+                {showsScore(game) ? (
+                  <span
+                    className={
+                      "flex-none text-right font-condensed text-2xl leading-none text-muted tabular-nums " +
+                      (wide ? "min-w-[4.5rem]" : "min-w-[2.75rem]")
+                    }
+                  >
+                    <span className="font-bold text-ink">{own.score}</span>–{opponent.score}
+                  </span>
+                ) : (
+                  // A fight's score is a count of rounds; how it ended is the result.
+                  fight !== null && (
+                    <span className="flex-none text-sm text-ink-2">
+                      {fightMethodLabel(fight.method)}
+                    </span>
+                  )
+                )}
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// ── Squad ───────────────────────────────────────────────────────────────
+
+/**
+ * What the squad's follow stars need, or null where a player cannot be
+ * followed from here. The profile is name-keyed (a nation has no team row
+ * at all), so the followed team is found again by name. No such team, an
+ * individual sport, a league that is not ESPN's (the follow endpoint
+ * validates against ESPN roster rows, so a star could only 404) or a failed
+ * follows request all hide the stars; the squad itself is unchanged.
+ */
+function usePlayerStars(name: string) {
+  const teamsQuery = useTeams();
+  const followsQuery = usePlayerFollows();
+  const follow = useFollowPlayer();
+  const unfollow = useUnfollowPlayer();
+  // Two followed teams CAN share a display name (one club name across two
+  // leagues); taking whichever row came first would attach follows to, and
+  // delete follows from, the wrong team, so an ambiguous name has no stars.
+  const namesakes = teamsQuery.data?.teams.filter((team) => team.name === name) ?? [];
+  const team = namesakes.length === 1 ? namesakes[0] : undefined;
+  const league = teamsQuery.data?.leagues.find((entry) => entry.id === team?.league_id);
+  if (
+    team === undefined ||
+    league === undefined ||
+    league.provider !== "espn" ||
+    NO_PLAYER_FOLLOW_SPORTS.has(league.sport) ||
+    followsQuery.data === undefined
+  ) {
+    return null;
+  }
+  // This team's follows only: ESPN athlete ids are unique per sport, so an
+  // id match alone could fill (and unfollow) a stranger's star.
+  const followed = new Set(
+    followsQuery.data
+      .filter((entry) => entry.team_id === team.id)
+      .map((entry) => entry.athlete_id),
+  );
+  // Only the stars whose own requests are in flight are held. Follow and
+  // unfollow can both be under way at once (one star on, another off before
+  // the first settles), so each adds its id.
+  const pending = new Set<string>();
+  if (follow.isPending && follow.variables !== undefined) {
+    pending.add(follow.variables.athleteId);
+  }
+  if (unfollow.isPending && unfollow.variables !== undefined) {
+    pending.add(unfollow.variables);
+  }
+  return {
+    isFollowed: (player: Player) => followed.has(bareAthleteId(player.id)),
+    isPending: (player: Player) => pending.has(bareAthleteId(player.id)),
+    toggle: (player: Player) => {
+      const athleteId = bareAthleteId(player.id);
+      if (followed.has(athleteId)) {
+        unfollow.mutate(athleteId);
+        return;
+      }
+      follow.mutate({
+        athleteId,
+        body: {
+          name: player.name,
+          team_id: team.id,
+          league_id: team.league_id,
+          position: player.position,
+          photo_url: player.photo_url,
+        },
+      });
+    },
+  };
+}
+
+/** The follow star: filled when followed, held while its request is out. */
+function FollowStar({
   name,
   followed,
   pending,
   onToggle,
-  compact = false,
 }: {
   name: string;
   followed: boolean;
   pending: boolean;
   onToggle: () => void;
-  compact?: boolean;
 }) {
   return (
     <button
@@ -99,19 +485,15 @@ export function FollowStarButton({
       title={followed ? `Unfollow ${name}` : `Follow ${name}`}
       disabled={pending}
       onClick={onToggle}
-      className={
-        "shrink-0 rounded-md transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 " +
-        (compact ? "p-0.5 " : "p-1 ") +
-        (followed ? "text-amber-400" : "text-zinc-500 hover:text-amber-400")
-      }
+      className="-my-2 inline-flex h-11 w-11 flex-none cursor-pointer items-center justify-center text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
     >
       <svg
         viewBox="0 0 24 24"
         fill={followed ? "currentColor" : "none"}
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.8"
         strokeLinejoin="round"
-        className={compact ? "h-3.5 w-3.5" : "h-4 w-4"}
+        className="h-5 w-5"
         aria-hidden="true"
       >
         <path d="m12 2.6 2.95 5.9 6.55.95-4.75 4.6 1.12 6.5L12 17.5l-5.87 3.05 1.12-6.5-4.75-4.6 6.55-.95z" />
@@ -120,550 +502,174 @@ export function FollowStarButton({
   );
 }
 
-/**
- * The unified team/nation dashboard. A hero header (crest, record, recent
- * form, next match) over an optional stadium photo, then fixtures, recent
- * results, roster, and news — each section shown only when it has data, so
- * the same component serves a fully-followed club and a by-name World Cup
- * nation alike.
- */
-export default function TeamProfileView({
-  profile,
-  isLoading,
-  isError,
-  onClose,
-}: {
-  profile: TeamProfile | null;
-  isLoading: boolean;
-  isError: boolean;
-  onClose: () => void;
-}) {
-  const dialogRef = useModalChrome(onClose);
-
-  const { requestFocus } = useMapFocus();
-  const accent = profile?.color ?? "#f59e0b";
-
-  // Player-follow stars for the roster list. The profile is name-keyed (a
-  // nation has no team row at all), so recover the followed-team row by name
-  // to get the ids a follow needs. No matching team / an ambiguous name /
-  // an individual sport / a non-ESPN league / a failed follows fetch all
-  // hide the stars — the roster list itself is a supplementary surface and
-  // renders unchanged.
-  const teamsQuery = useTeams();
-  const followsQuery = usePlayerFollows();
-  const followPlayer = useFollowPlayer();
-  const unfollowPlayer = useUnfollowPlayer();
-  // Two followed teams CAN share a display name (one club name across two
-  // leagues); binding the star to whichever row matched first would attach
-  // follows to — and delete follows from — the wrong team, so an ambiguous
-  // name hides the stars instead.
-  const namesakes =
-    teamsQuery.data?.teams.filter((t) => t.name === profile?.name) ?? [];
-  const team = namesakes.length === 1 ? namesakes[0] : undefined;
-  const league = teamsQuery.data?.leagues.find(
-    (l) => l.id === team?.league_id,
-  );
-  // Provider gate: the follow endpoint validates against ESPN-keyed roster
-  // rows, so a TheSportsDB roster would render stars whose PUT can only 404.
-  const canFollow =
-    team !== undefined &&
-    league !== undefined &&
-    league.provider === "espn" &&
-    !NO_PLAYER_FOLLOW_SPORTS.has(league.sport) &&
-    followsQuery.data !== undefined;
-  // Scoped to THIS team's follows: bare ESPN athlete ids are only unique
-  // per sport, so an id match alone could fill (and unfollow) a stranger.
-  const followedIds = new Set(
-    (followsQuery.data ?? [])
-      .filter((f) => f.team_id === team?.id)
-      .map((f) => f.athlete_id),
-  );
-  // Only the stars whose mutations are in flight disable (mutations carry
-  // their athlete id in `variables`). Follow and unfollow are independent
-  // mutations that can BOTH be pending (star one player, unstar another
-  // before the first settles), so each contributes its id — an either/or
-  // here left the second row enabled for a duplicate fire.
-  const pendingAthleteIds = new Set<string>();
-  if (followPlayer.isPending && followPlayer.variables !== undefined) {
-    pendingAthleteIds.add(followPlayer.variables.athleteId);
-  }
-  if (unfollowPlayer.isPending && unfollowPlayer.variables !== undefined) {
-    pendingAthleteIds.add(unfollowPlayer.variables);
-  }
-
-  const toggleFollow = (p: Player) => {
-    if (team === undefined) return;
-    const athleteId = bareAthleteId(p.id);
-    if (followedIds.has(athleteId)) {
-      unfollowPlayer.mutate(athleteId);
-    } else {
-      followPlayer.mutate({
-        athleteId,
-        body: {
-          name: p.name,
-          team_id: team.id,
-          league_id: team.league_id,
-          position: p.position,
-          photo_url: p.photo_url,
-        },
-      });
-    }
-  };
-
+function Squad({ profile }: { profile: TeamProfile }) {
+  const stars = usePlayerStars(profile.name);
+  const [all, setAll] = useState(false);
+  const { roster } = profile;
+  const shown = all ? roster : roster.slice(0, SQUAD_SHOWN);
+  const numbered = roster.some((player) => player.jersey_number);
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:p-8"
-        onClick={onClose}
-      >
-        <div
-          ref={dialogRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-label={profile?.name ?? "Team profile"}
-          className="my-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl outline-none"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {/* Hero — optional stadium photo behind the crest + identity. */}
-          <div className="relative">
-            {profile?.stadium?.imageUrl && (
-              <div className="absolute inset-0">
-                <img
-                  src={profile.stadium.imageUrl}
-                  alt=""
-                  className="h-full w-full object-cover opacity-30"
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
-                  }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-zinc-900 via-zinc-900/70 to-zinc-900/40" />
-              </div>
+    <Part
+      title="Squad"
+      summary={roster.length === 1 ? "1 player" : `${roster.length} players`}
+    >
+      <ul className="m-0 list-none p-0">
+        {shown.map((player) => (
+          <li
+            key={player.id}
+            className={
+              "flex items-center gap-3 border-t border-hair py-2.5 pl-5 first:border-t-0 " +
+              (stars === null ? "pr-5" : "pr-2")
+            }
+          >
+            {numbered && (
+              <span className="w-7 flex-none font-condensed text-lg font-semibold leading-none text-muted tabular-nums">
+                {player.jersey_number}
+              </span>
             )}
-            <div
-              className="absolute inset-x-0 top-0 h-1"
-              style={{ backgroundColor: accent }}
-            />
-            <div className="relative flex items-start gap-3 px-4 pb-3 pt-4">
-              <TeamLogo
-                logoUrl={profile?.logoUrl}
-                name={profile?.name ?? "Team"}
-                abbreviation={profile?.abbreviation}
-                color={profile?.color}
-                size="lg"
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold leading-snug [overflow-wrap:anywhere]">
+                {player.name}
+                {player.position !== null && player.position !== "" && (
+                  <span className="bs-label ml-2">{player.position}</span>
+                )}
+              </span>
+              {player.stat_line !== null && player.stat_line !== "" && (
+                <span className="block text-sm text-ink-2 tabular-nums">
+                  {player.stat_line}
+                </span>
+              )}
+              {player.career_stat_line !== null && player.career_stat_line !== "" && (
+                <span className="block text-sm text-muted tabular-nums">
+                  Career {player.career_stat_line}
+                </span>
+              )}
+            </span>
+            {stars !== null && (
+              <FollowStar
+                name={player.name}
+                followed={stars.isFollowed(player)}
+                pending={stars.isPending(player)}
+                onToggle={() => stars.toggle(player)}
               />
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-xl font-semibold text-zinc-100">
-                  {profile?.name ?? "Team"}
-                </h2>
-                <p className="truncate text-xs uppercase tracking-wide text-zinc-400">
-                  {profile?.subtitle ?? ""}
-                </p>
-                {profile && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {profile.rank !== null && (
-                      <Chip>#{profile.rank}</Chip>
-                    )}
-                    {profile.record && <Chip>{profile.record}</Chip>}
-                    {profile.points !== null && (
-                      <Chip>{profile.points} pts</Chip>
-                    )}
-                    {profile.form.length > 0 && (
-                      <span className="flex items-center gap-1">
-                        {profile.form.map((o, i) => (
-                          <span
-                            key={i}
-                            className={`flex size-5 items-center justify-center rounded text-[11px] font-bold ${FORM_CHIP[o]}`}
-                          >
-                            {o}
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="shrink-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  className="h-4 w-4"
-                  aria-hidden="true"
-                >
-                  <path d="M5 5l10 10M15 5L5 15" />
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          <div className="max-h-[72vh] overflow-y-auto border-t border-zinc-800 px-4 py-4">
-            {isLoading ? (
-              <p className="text-sm text-zinc-500">Loading…</p>
-            ) : isError || !profile ? (
-              <p className="text-sm text-red-400">Couldn't load this team.</p>
-            ) : (
-              <div className="space-y-5">
-                {(profile.description ||
-                  profile.founded !== null ||
-                  profile.stadium?.description) && (
-                  // Keyed by team so switching teams re-collapses the prose.
-                  <Section
-                    key={profile.name}
-                    title={
-                      profile.founded !== null
-                        ? `About · Founded ${profile.founded}`
-                        : "About"
-                    }
-                  >
-                    {profile.description && (
-                      <>
-                        <ClampedText text={profile.description} />
-                        {profile.descriptionSource && (
-                          <Attribution source={profile.descriptionSource} />
-                        )}
-                      </>
-                    )}
-                    {profile.stadium?.description && (
-                      <div className={profile.description ? "mt-3" : ""}>
-                        <h4 className="mb-1 text-xs font-semibold text-zinc-400">
-                          Stadium
-                          {profile.stadium.venue
-                            ? ` · ${profile.stadium.venue}`
-                            : ""}
-                        </h4>
-                        <ClampedText text={profile.stadium.description} />
-                        <Attribution source="thesportsdb" />
-                      </div>
-                    )}
-                  </Section>
-                )}
-
-                {profile.nextMatch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const game = profile.nextMatch!;
-                      // Which side is this team? Prefer a name match; fall back
-                      // to whichever side is the followed team if the
-                      // denormalized names don't line up.
-                      let homeMine = game.home.name === profile.name;
-                      if (!homeMine && game.away.name !== profile.name) {
-                        homeMine =
-                          game.home.team_id !== null &&
-                          game.followed_team_ids.includes(game.home.team_id);
-                      }
-                      const side = homeMine ? game.home : game.away;
-                      requestFocus({
-                        gameId: game.id,
-                        venue: game.venue,
-                        teamId: side.team_id,
-                        isHome: homeMine,
-                      });
-                      onClose();
-                    }}
-                    className="group w-full rounded-lg border border-zinc-800 bg-zinc-800/40 px-3 py-2.5 text-left transition hover:border-zinc-700 hover:bg-zinc-800/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500"
-                  >
-                    <p className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                      <span>Next match</span>
-                      <span className="text-amber-400 opacity-0 transition group-hover:opacity-100">
-                        View on map →
-                      </span>
-                    </p>
-                    <NextMatch game={profile.nextMatch} self={profile.name} />
-                  </button>
-                )}
-
-                <div className="grid gap-5 sm:grid-cols-2">
-                  {profile.fixtures.length > 0 && (
-                    <Section title="Fixtures">
-                      <FixtureList
-                        games={profile.fixtures}
-                        self={profile.name}
-                      />
-                    </Section>
-                  )}
-                  {profile.results.length > 0 && (
-                    <Section title="Recent results">
-                      <FixtureList
-                        games={profile.results}
-                        self={profile.name}
-                        showScore
-                      />
-                    </Section>
-                  )}
-                  {profile.roster.length > 0 && (
-                    <Section title={`Roster · ${profile.roster.length}`}>
-                      <ul className="max-h-60 divide-y divide-zinc-800/70 overflow-y-auto">
-                        {profile.roster.map((p) => (
-                          <li
-                            key={p.id}
-                            className="flex items-center justify-between gap-2 py-1.5 text-sm"
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <PlayerAvatar
-                                photoUrl={p.photo_url}
-                                name={p.name}
-                                size="sm"
-                              />
-                              <span className="min-w-0">
-                                <span className="block truncate text-zinc-200">
-                                  {p.name}
-                                  {p.position && (
-                                    <span className="ml-1.5 text-xs text-zinc-500">
-                                      {p.position}
-                                    </span>
-                                  )}
-                                </span>
-                                {p.career_stat_line && (
-                                  <span className="block truncate text-xs tabular-nums text-zinc-500">
-                                    Career: {p.career_stat_line}
-                                  </span>
-                                )}
-                              </span>
-                            </span>
-                            {p.stat_line && (
-                              <span className="shrink-0 text-xs tabular-nums text-zinc-400">
-                                {p.stat_line}
-                              </span>
-                            )}
-                            {canFollow && (
-                              <FollowStarButton
-                                name={p.name}
-                                followed={followedIds.has(bareAthleteId(p.id))}
-                                pending={pendingAthleteIds.has(
-                                  bareAthleteId(p.id),
-                                )}
-                                onToggle={() => toggleFollow(p)}
-                                compact
-                              />
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </Section>
-                  )}
-                  {profile.news.length > 0 && (
-                    <Section title="Latest news">
-                      <ul className="flex flex-col gap-2">
-                        {profile.news.map((item) => (
-                          <li key={item.id}>
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="block text-sm text-zinc-200 hover:underline"
-                            >
-                              {item.title}
-                            </a>
-                            <p className="text-xs text-zinc-500">
-                              {item.source}
-                              {item.published_at
-                                ? ` · ${relativeTime(item.published_at)}`
-                                : ""}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    </Section>
-                  )}
-                </div>
-
-                {profile.stadium?.venue && (
-                  <Section title="Stadium">
-                    <p className="text-sm text-zinc-200">
-                      {profile.stadium.venue}
-                    </p>
-                    <p className="text-xs text-zinc-500">
-                      {[
-                        profile.stadium.location,
-                        profile.stadium.capacity != null
-                          ? `Capacity ${profile.stadium.capacity.toLocaleString("en-US")}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  </Section>
-                )}
-
-                {profile.fixtures.length === 0 &&
-                  profile.results.length === 0 &&
-                  profile.roster.length === 0 &&
-                  profile.news.length === 0 &&
-                  !profile.stadium?.venue && (
-                    <p className="text-sm text-zinc-500">
-                      No games, roster, or news available right now.
-                    </p>
-                  )}
-              </div>
             )}
-          </div>
-        </div>
-      </div>
-    </Portal>
+          </li>
+        ))}
+      </ul>
+      {roster.length > SQUAD_SHOWN && (
+        <p className="m-0 border-t border-hair px-5 py-3">
+          <button
+            type="button"
+            aria-expanded={all}
+            onClick={() => setAll((value) => !value)}
+            className="bs-link cursor-pointer"
+          >
+            {all ? "Show fewer" : `Show all ${roster.length}`}
+          </button>
+        </p>
+      )}
+    </Part>
   );
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
+// ── News, ground and prose ──────────────────────────────────────────────
+
+function News({ items }: { items: readonly NewsItem[] }) {
   return (
-    <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-xs font-medium tabular-nums text-zinc-200">
-      {children}
-    </span>
+    <ul className="m-0 list-none p-0">
+      {items.map((item) => (
+        <li key={item.id} className="border-t border-hair first:border-t-0">
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+            className="bs-focus-inset block px-5 py-3 text-ink no-underline hover:bg-tint"
+          >
+            <span className="block font-semibold leading-snug [overflow-wrap:anywhere]">
+              {headlineOf(item)}
+            </span>
+            <span className="mt-0.5 block text-sm text-muted">
+              {[item.source, item.published_at ? relativeTime(item.published_at) : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+/** The ground, where there is a picture of it; nothing if it will not load. */
+function GroundPhoto({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
   return (
-    <section>
-      <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-        {title}
-      </h3>
-      {children}
-    </section>
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="block aspect-[21/9] w-full border-b border-rule bg-tint object-cover"
+    />
   );
 }
 
-/** Human label for an "About" upstream source (backend `description_source`). */
+/** Where "About" text came from (the backend's `description_source`). */
 const SOURCE_LABEL: Record<string, string> = {
   thesportsdb: "TheSportsDB",
   wikipedia: "Wikipedia",
 };
 
-/** Muted provenance line under an "About" prose block. */
-function Attribution({ source }: { source: string }) {
-  return (
-    <p className="mt-1 text-xs text-zinc-500">
-      via {SOURCE_LABEL[source] ?? source}
-    </p>
-  );
-}
-
 /**
- * Roughly how many characters fill four `text-sm` lines in this panel — the
- * point at which prose gets clamped. Decided by length rather than layout
- * measurement: deterministic across fonts/zoom, and erring low only ever
- * shows a harmless toggle on an already-short paragraph.
+ * Past roughly this many characters prose runs over four lines here and is
+ * folded. Decided by length rather than by measuring: the same at any zoom,
+ * and erring low only ever shows a harmless toggle.
  */
-const CLAMP_THRESHOLD = 280;
+const FOLD_PAST = 240;
 
-/**
- * Long "About" prose clamped to four lines behind a "Read more" toggle (a
- * real button, so it's keyboard- and screen-reader-operable). `pre-line`
- * keeps the paragraph breaks TheSportsDB ships in its descriptions.
- */
-function ClampedText({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const clampable = text.length > CLAMP_THRESHOLD;
+/** A passage folded to four lines behind "Read more", with its source. */
+function Prose({
+  text,
+  source,
+  of,
+  ruled = false,
+}: {
+  text: string;
+  source: string | null;
+  /** What it is about, for the toggle's name: two can be on the page. */
+  of: string;
+  ruled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const folds = text.length > FOLD_PAST;
   return (
-    <div>
+    <div className={"px-5 py-4" + (ruled ? " border-t border-hair" : "")}>
+      {/* `pre-line` keeps the paragraph breaks TheSportsDB sends. */}
       <p
-        className={`whitespace-pre-line text-sm leading-relaxed text-zinc-300 ${
-          clampable && !expanded ? "line-clamp-4" : ""
-        }`}
+        className={
+          "m-0 whitespace-pre-line leading-relaxed text-ink-2 [overflow-wrap:anywhere]" +
+          (folds && !open ? " line-clamp-4" : "")
+        }
       >
         {text}
       </p>
-      {clampable && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="mt-1 text-xs font-medium text-zinc-400 transition hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500"
-        >
-          {expanded ? "Show less" : "Read more"}
-        </button>
+      {(folds || source !== null) && (
+        <p className="m-0 mt-2 flex items-center justify-between gap-3 text-sm text-muted">
+          {folds && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`${open ? "Show less" : "Read more"} about ${of}`}
+              onClick={() => setOpen((value) => !value)}
+              className="bs-link cursor-pointer"
+            >
+              {open ? "Show less" : "Read more"}
+            </button>
+          )}
+          {source !== null && <span>via {SOURCE_LABEL[source] ?? source}</span>}
+        </p>
       )}
     </div>
-  );
-}
-
-function NextMatch({ game, self }: { game: Game; self: string }) {
-  const homeMine = game.home.name === self;
-  const opp = homeMine ? game.away : game.home;
-  return (
-    <div className="mt-0.5 flex items-center gap-2">
-      <span className="text-sm text-zinc-500">{homeMine ? "vs" : "@"}</span>
-      <TeamLogo
-        logoUrl={opp.logo_url}
-        name={opp.name}
-        abbreviation={opp.abbreviation}
-        color={opp.color}
-        size="sm"
-      />
-      <span className="flex-1 truncate text-sm font-semibold text-zinc-100">
-        {opp.name}
-      </span>
-      <span className="shrink-0 text-right text-xs text-zinc-400">
-        {formatShortDate(game.start_time)}
-        {game.venue ? ` · ${game.venue}` : ""}
-      </span>
-    </div>
-  );
-}
-
-function FixtureList({
-  games,
-  self,
-  showScore,
-}: {
-  games: Game[];
-  self: string;
-  showScore?: boolean;
-}) {
-  return (
-    <ul className="flex flex-col gap-1.5">
-      {games.map((game) => {
-        const homeMine = game.home.name === self;
-        const opp = homeMine ? game.away : game.home;
-        const score =
-          showScore && game.home.score !== null && game.away.score !== null
-            ? `${homeMine ? game.home.score : game.away.score}–${
-                homeMine ? game.away.score : game.home.score
-              }`
-            : null;
-        return (
-          <li
-            key={game.id}
-            className="flex items-center justify-between gap-2 text-sm"
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="text-zinc-500">{homeMine ? "vs" : "@"}</span>
-              <TeamLogo
-                logoUrl={opp.logo_url}
-                name={opp.name}
-                abbreviation={opp.abbreviation}
-                color={opp.color}
-                size="xs"
-              />
-              <span className="truncate text-zinc-200">
-                {opp.abbreviation ?? opp.name}
-              </span>
-            </span>
-            <span className="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
-              {score && (
-                <span className="font-semibold tabular-nums text-zinc-200">
-                  {score}
-                </span>
-              )}
-              {formatShortDate(game.start_time)}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

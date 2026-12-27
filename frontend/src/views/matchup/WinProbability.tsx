@@ -19,7 +19,7 @@ import { Fact, SideBlock, useIdentity } from "./parts";
  * otherwise without colour, the favoured share solid and the other an
  * outline, the way a win and a loss are told apart everywhere else.
  */
-function Bar({ game, row }: { game: Game; row: ProbabilityRow }) {
+export function ShareBar({ game, row }: { game: Game; row: ProbabilityRow }) {
   const { theme } = useTheme();
   const away = useIdentity(game.away, game.league_id).color;
   const home = useIdentity(game.home, game.league_id).color;
@@ -85,7 +85,7 @@ function Row({ game, row }: { game: Game; row: ProbabilityRow }) {
             <SideBlock side={game.home} leagueId={game.league_id} />
           </span>
         </div>
-        <Bar game={game} row={row} />
+        <ShareBar game={game} row={row} />
       </div>
     </div>
   );

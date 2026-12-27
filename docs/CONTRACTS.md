@@ -1213,11 +1213,12 @@ section wins; the Phase 8 text is kept as history.
   Tailwind utilities (`bg-sheet`, `text-ink`, `border-rule`, …) through
   `@theme inline`. New code uses those utilities and the `bs-*` component
   classes; a theme is a token swap, never a second set of components.
-- **The legacy ramp is a bridge.** `--color-zinc-*`, `--color-amber-*`,
-  `--color-red-*`, `--color-emerald-*` (and the few sky/rose/orange stops in
-  use) are pointed at the tokens so un-migrated components follow every
-  theme. Amber resolves to ink: Box Score has no accent text. A family is
-  deleted from that block when nothing uses it.
+- **The legacy ramp is gone** (2026-12-27). It pointed Tailwind's zinc /
+  amber / red / emerald variables at the tokens while old components were
+  still in the app. None is left, so a `text-zinc-400` now means Tailwind's
+  own grey and follows no theme: use the token utilities. The old type scale
+  (`.sd-title`, `.sd-body`, `.sd-rule`, …) and the Space Grotesk / Space
+  Mono files went with it.
 - **Two persisted choices.** `localStorage["sportsdash.theme"]` is the BASE:
   `light | dark | contrast`, default `light`. `localStorage["sportsdash.palette"]`
   is the COLOURS: `brand | team`, default `brand`. They land on `<html>` as
@@ -1780,6 +1781,75 @@ no drawer and no `MapTeamPanel` / `MapVenueGamesPanel` any more.
   measured instead).
 - Words and rules are in `views/map/model.ts`, tested in `model.test.ts`;
   geometry in `place.test.ts`; counts in `clusters.test.ts`.
+
+### Box Score: the side panels and setup (2026-12-27 — SUPERSEDES the box score modal, team profile, wizard-layout and loader notes elsewhere)
+
+The surfaces the mockups never drew. The owner chose their layout from
+drawings of three each: side panels, and a wizard with the picks beside it.
+No API, type, query root or stored choice changed.
+
+- **`components/bs/SidePanel`** is the one sheet for a box score
+  (`GameDetailModal`), a tournament's or race's board
+  (`EventLeaderboardModal`) and a team's page (`TeamProfileView`): 35rem
+  down the right edge over the page dimmed behind it, the whole screen on a
+  phone. It is mounted while open and carries `useModalChrome` (topmost-only
+  Escape, focus in / kept in / given back, ref-counted scroll lock); a click
+  on the dimmed page closes it. The DIALOG is what scrolls, under a sticky
+  head, because it is also what takes focus: the arrow keys work at once.
+  `PanelBand`, `PanelFacts` and `PanelNote` (which grows a Retry) are its
+  parts. It slides in only where motion is allowed.
+- **Box score.** The order is the same for every sport and a part appears
+  only when it has something in it: status, the two sides, a fight's result,
+  the line score (`LineScoreTable`, shared with Today's hero), venue / watch
+  / forecast, Goals, Win probability, Betting lines, Leaders, Key moments,
+  Team stats, Highlights, Projected lineups. Each is a named region
+  (`getByRole("region", { name: "Goals" })`). Odds are never shown on a
+  game that is final, postponed or canceled.
+- **Key moments** (`components/boxscore/model.ts`): grouped by period; past
+  20 the list is cut to 14 behind "Show all N", from the newest on a live
+  game and the first on a finished one. A side is credited only when the
+  score before it is known. Basketball sends the last 50 plays, so its first
+  one has nothing before it and stays uncredited.
+- **Leaderboards.** A followed athlete (`player_id` not null) is an ink row
+  with the follow marker, as a followed team is in a table. A racing detail
+  is a line of text and goes under the name; golf's is a hole and keeps its
+  column. Under par is not coloured.
+- **Team page.** Name, place and ground; the season's record; the last five
+  results; the next match (titled "Playing now" once it has started) with
+  "View on map", which focuses the Map and closes the page; then fixtures,
+  results, squad (8, then "Show all N"), news, stadium, about. Crests and
+  headshots are gone; the photo of the ground stays where there is one.
+  - The record and place come from `seasonLine` (`components/team/model.ts`)
+    over the league's own standings, for BOTH loaders. The by-name page
+    opens for any team in a table that is not followed, not only for
+    nations, and used to write every record W–D–L ("23–0–8" for a
+    basketball team). `NationOut.standing` is no longer read here.
+  - Without a row in a table it shows the record of the listed results and
+    says so ("in the last 8 games"); a tournament's group says "in the
+    group".
+  - The follow-star rules are unchanged: hidden for an ambiguous name, a
+    league that is not ESPN's, an individual sport, or failed follows; only
+    the stars whose own requests are out are held.
+- **Setup.** `WizardFrame` is the masthead with the numbered step strip;
+  every step stands beside the running list of picks (`Picks`), which
+  carries Back and Continue. Below `lg` that column is a bar at the foot of
+  the screen and the list opens inside it: one set of buttons either way.
+  The rules of the save, the seed and the two modes are in `selection.ts`,
+  untouched, and in "Editing the followed set" below.
+  - `chosenLeagues` is what the list shows, a league with no picks yet
+    included; only `followedLeagues` may be saved.
+  - What a save would unfollow comes FIRST on the review step, and is
+    counted beside Confirm, so it is on screen at any size.
+  - A new step moves focus to its title and starts at its top. Taking a row
+    off the list keeps focus on the list.
+  - `leagueGroups` brings a short sport forward to fill a row rather than
+    using `grid-auto-flow: dense`, so Tab order is what the eye sees.
+- **The end of setup** says what is being fetched and that it opens within
+  twenty seconds. It shows no percentage and no cycling status: nothing
+  reports progress, and the old ones were made up.
+- **The mark** has one form, drawn in `currentColor` (the detailed and flat
+  variants and the old lockups are gone; the favicons are their own files).
+  The idle clock and the error notice follow the theme like everything else.
 
 ### Box Score: shared controls (2026-10-10)
 

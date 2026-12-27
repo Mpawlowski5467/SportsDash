@@ -1,180 +1,32 @@
-import { useEffect, useState, type CSSProperties } from "react";
 import SportsDashBall from "../logo/SportsDashBall";
-import { usePrefersReducedMotion } from "../../lib/usePrefersReducedMotion";
 
 /**
- * Prompt 3 — the new-user "Setting up your dashboard" build loader. A breathing
- * mark with an orbiting accent arc on the left, status + progress on the right.
+ * The end of setup, while the backend fetches what was just followed.
  *
- * It sat on a hardcoded white card, which made the final step of setup the one
- * screen in the app that ignored the theme — a white slab on the dark kiosk
- * backdrop. Surfaces and type now read the palette vars, so it follows every
- * theme like everything else. The brand orange stays hardcoded on purpose:
- * index.css calls it out as the loaders' accent, deliberately separate from
- * the app's amber UI accent.
- *
- * Demo mode (no props): the status text cycles and the bar loops. In production
- * pass real `progress` (0–1) and `status` to drive them; the bar becomes
- * determinate and the cycling stops. Honours prefers-reduced-motion (no
- * spin/breathe via CSS gating; the status stops cycling and the bar shows a
- * calm static fill instead of looping).
+ * It says what is happening and moves; it does not say how far along it is,
+ * because nothing reports that. With motion reduced the mark stands still
+ * and the sliding bar, which would then read as a part-filled one, is gone.
  */
-
-const DEMO_STATUSES = [
-  "Pulling in your leagues…",
-  "Syncing live scores…",
-  "Arranging your widgets…",
-  "Almost ready…",
-] as const;
-
-const MARK_PX = 132; // mark + orbit, centred in the 150px square
-
-export interface SetupLoaderProps {
-  /** Real progress 0–1. When provided the bar is determinate (controlled). */
-  progress?: number;
-  /** Real status line. Overrides the cycling demo copy. */
-  status?: string;
-  className?: string;
-  style?: CSSProperties;
-}
-
-export default function SetupLoader({ progress, status, className, style }: SetupLoaderProps) {
-  const reduced = usePrefersReducedMotion();
-  const controlled = progress != null;
-  const [idx, setIdx] = useState(0);
-
-  useEffect(() => {
-    if (controlled || reduced) return;
-    const t = window.setInterval(
-      () => setIdx((i) => (i + 1) % DEMO_STATUSES.length),
-      1600,
-    );
-    return () => window.clearInterval(t);
-  }, [controlled, reduced]);
-
-  const statusText = status ?? DEMO_STATUSES[idx];
-  const pct = controlled ? Math.max(0, Math.min(1, progress)) * 100 : null;
-  // Controlled → exact width; reduced demo → a calm static fill; animated demo
-  // → width left to the looping `sd-bar` keyframe.
-  const fillWidth = pct != null ? `${pct}%` : reduced ? "66%" : undefined;
-  const fillClass = pct == null && !reduced ? "sd-setup-bar-fill--demo" : undefined;
-
+export default function SetupLoader() {
   return (
     <div
       role="status"
-      aria-label="Setting up your dashboard"
-      className={className}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 28,
-        maxWidth: 600,
-        padding: "26px 30px",
-        borderRadius: 18,
-        // Transparent, not a surface colour: the loader is the only thing on
-        // the screen at this point, so a card around it is chrome with
-        // nothing to separate it from.
-        backgroundColor: "transparent",
-        color: "var(--color-zinc-100)",
-        ...style,
-      }}
+      className="mx-auto flex w-full max-w-[52rem] flex-1 flex-col justify-center gap-6 px-4 py-12 sm:flex-row sm:items-center sm:gap-10 sm:px-6"
     >
-      {/* LEFT — 150px square: breathing mark + orbiting accent arc. */}
-      <div
-        style={{
-          position: "relative",
-          width: 150,
-          height: 150,
-          flexShrink: 0,
-          display: "grid",
-          placeItems: "center",
-        }}
-      >
-        <span className="sd-breathe" style={{ display: "inline-flex", lineHeight: 0 }}>
-          <SportsDashBall size={MARK_PX} variant="detailed" />
-        </span>
-        <svg
-          className="sd-orbit"
-          width={MARK_PX}
-          height={MARK_PX}
-          viewBox="0 0 120 120"
-          aria-hidden="true"
-          style={{ position: "absolute", inset: 0, margin: "auto" }}
-        >
-          <circle
-            cx="60"
-            cy="60"
-            r="57"
-            fill="none"
-            stroke="#E8643C"
-            strokeWidth="3.4"
-            strokeLinecap="round"
-            strokeDasharray="64 294"
-          />
-        </svg>
-      </div>
-
-      {/* RIGHT — eyebrow, heading, status row, progress bar. */}
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div
-          style={{
-            fontFamily: "var(--sd-font-mono)",
-            fontSize: 11,
-            textTransform: "uppercase",
-            letterSpacing: "0.16em",
-            color: "var(--color-zinc-500)",
-          }}
-        >
-          NEW USER · SETTING UP
-        </div>
-        <h2
-          style={{
-            fontFamily: "var(--sd-font-display)",
-            fontWeight: 700,
-            fontSize: 24,
-            letterSpacing: "-0.01em",
-            color: "var(--color-zinc-100)",
-            margin: "6px 0 0",
-          }}
-        >
+      <span className="sd-breathe inline-flex flex-none">
+        <SportsDashBall className="h-20 w-20 sm:h-36 sm:w-36" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h1 className="m-0 font-condensed text-[2.5rem] font-bold uppercase leading-[0.9] sm:text-[3.5rem]">
           Setting up your dashboard
-        </h2>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 14 }}>
-          <span
-            className="sd-setup-dot"
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: "50%",
-              backgroundColor: "#E8643C",
-              flexShrink: 0,
-            }}
-          />
-          <span style={{ fontSize: 14, color: "var(--color-zinc-400)" }}>
-            {statusText}
-          </span>
-        </div>
-
-        <div
-          style={{
-            marginTop: 14,
-            height: 7,
-            maxWidth: 420,
-            borderRadius: 4,
-            backgroundColor: "var(--color-zinc-800)",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            className={fillClass}
-            style={{
-              height: "100%",
-              borderRadius: 4,
-              backgroundColor: "#E8643C",
-              width: fillWidth,
-            }}
-          />
+        </h1>
+        <p className="m-0 mt-3 max-w-prose text-pretty text-ink-2">
+          Fetching games, tables and squads for everything you follow. The
+          dashboard opens as soon as the first games are in, or in twenty
+          seconds at most.
+        </p>
+        <div className="mt-6 h-3.5 overflow-hidden border-2 border-ink bg-sheet motion-reduce:hidden">
+          <div className="sd-slide h-full w-1/4 bg-block" />
         </div>
       </div>
     </div>

@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { Notice } from "./bs";
+
 interface Props {
   children: ReactNode;
   /**
@@ -18,9 +20,8 @@ interface State {
 /**
  * Render-error containment for the kiosk. Without a boundary any view
  * exception unmounts the whole app tree and white-screens an unattended
- * display; with one, the failing view degrades to this minimal fallback
- * (message + Reload, styled after the boot splash's retry affordance) and
- * retries on the next `resetKey` change. Class-based because React has no
+ * display; with one, the failing view degrades to a notice with a Reload
+ * button and retries on the next `resetKey` change. Class-based because React has no
  * hook equivalent for `getDerivedStateFromError`.
  */
 export default class ErrorBoundary extends Component<Props, State> {
@@ -47,23 +48,14 @@ export default class ErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div
-          role="alert"
-          className="flex flex-col items-center gap-3 py-16 text-center"
+        <Notice
+          title="This view"
+          headline="Something went wrong"
+          alert
+          action={{ label: "Reload", onClick: () => window.location.reload() }}
         >
-          <p className="text-sm text-zinc-300">Something went wrong.</p>
-          <p className="text-xs text-zinc-500">
-            This view hit an unexpected error — it retries on the next tab
-            switch.
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-          >
-            Reload
-          </button>
-        </div>
+          It tries again by itself the next time you change tabs. Reload does it now.
+        </Notice>
       );
     }
     return this.props.children;

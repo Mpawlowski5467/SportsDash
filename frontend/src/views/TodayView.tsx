@@ -410,7 +410,6 @@ export default function TodayView() {
       {openEvent !== null && (
         <EventLeaderboardModal
           event={openEvent}
-          followedColor={teamColors}
           onClose={() => setOpenEventId(null)}
         />
       )}

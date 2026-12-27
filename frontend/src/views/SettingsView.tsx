@@ -340,7 +340,6 @@ export default function SettingsView({ onClose }: Props) {
         <div className="mx-auto flex max-w-[60rem] items-center gap-3 px-4 sm:px-8">
           <span className="flex min-h-14 select-none items-center gap-2 sm:min-h-[4.25rem] sm:gap-2.5">
             <SportsDashBall
-              variant="ink"
               className="h-7 w-7 sm:h-[2.125rem] sm:w-[2.125rem]"
             />
             <MastheadWordmark className="text-[1.375rem] sm:text-3xl" />

@@ -10,9 +10,6 @@
 // is logged and skipped, not fatal, so a sparse view never clobbers a good
 // existing PNG.
 //
-// Only what has been redrawn in the Box Score look is shot. The team profile
-// and the setup wizard get their shots back when they are.
-//
 // What a shot shows depends on what is followed and on the date, so the
 // choices are environment variables rather than edits to this file. Pick
 // leagues that have data today: a mid-season table looks far better than a
@@ -31,6 +28,9 @@
 //   SD_BOX_SCORE         part of a Calendar card's label, for a finished soccer
 //                        match with goals       (unset = no box score shot)
 //   SD_BOX_SCORE_TIME    ISO time in that match's week  (unset = SD_FIXED_TIME)
+//   SD_TEAM_PAGE         a team in SD_TEAM_LEAGUE's table, by the name it has
+//                        there                  (unset = no team page shot)
+//   SD_TEAM_LEAGUE       League picker option       (unset = SD_STANDINGS_LEAGUE)
 //   SD_ONLY              the one shot to take, e.g. box-score or themes; the
 //                        League ones need the one before (unset = all of them)
 //   SD_TIMEZONE          browser time zone              (the machine's)
@@ -220,36 +220,53 @@ await safely("map-stadium", async () => {
 
 await page.context().close();
 
+/** One of today's or this week's games on the Calendar, opened by its label. */
+async function openMatch(page, label) {
+  await tab(page, "Calendar");
+  const week = page.locator('[data-calendar-grid="week"]').first();
+  await week.waitFor({ timeout: 15000 });
+  await week.getByRole("button", { name: label }).first().click();
+  const sheet = page.getByRole("dialog");
+  await sheet.waitFor({ timeout: 15000 });
+  return sheet;
+}
+
 // Box score — a soccer match's line score and its goals on the match clock,
-// cropped to the top of the window. The page is tall so that the window sits
-// below the masthead, and the scale makes the crop as wide as the others.
+// down the right side over the week it was opened from.
 await safely("box-score", async () => {
   if (!env.SD_BOX_SCORE) throw new Error("SD_BOX_SCORE names no match");
-  const width = 960;
-  const match = await open({
-    height: 1800,
-    scale: (WIDTH * SCALE) / width,
-    time: env.SD_BOX_SCORE_TIME ?? env.SD_FIXED_TIME,
-  });
-  await tab(match, "Calendar");
-  const week = match.locator('[data-calendar-grid="week"]').first();
-  await week.waitFor({ timeout: 15000 });
-  await week.getByRole("button", { name: env.SD_BOX_SCORE }).first().click();
-  const sheet = match.getByRole("dialog");
-  const goals = sheet.getByRole("heading", { name: "Goals", exact: true }).locator("..");
-  await goals.waitFor({ timeout: 15000 });
-  await settle(match, 900);
-  const top = await sheet.boundingBox();
-  const end = await goals.boundingBox();
-  await shoot(match, "box-score", {
-    clip: {
-      x: (WIDTH - width) / 2,
-      y: top.y - 24,
-      width,
-      height: end.y + end.height + 16 - (top.y - 24),
-    },
-  });
+  const match = await open({ time: env.SD_BOX_SCORE_TIME ?? env.SD_FIXED_TIME });
+  const sheet = await openMatch(match, env.SD_BOX_SCORE);
+  await sheet.getByRole("region", { name: "Goals" }).waitFor({ timeout: 15000 });
+  await settle(match);
+  await shoot(match, "box-score");
   await match.context().close();
+});
+
+// Team page — opened from its league's table.
+await safely("team-page", async () => {
+  if (!env.SD_TEAM_PAGE) throw new Error("SD_TEAM_PAGE names no team");
+  const club = await open();
+  await tab(club, "League");
+  await pick(club, "Choose league", env.SD_TEAM_LEAGUE ?? LEAGUES.standings);
+  await club.getByTitle(`View ${env.SD_TEAM_PAGE}`).first().click();
+  const sheet = club.getByRole("dialog");
+  await sheet.getByRole("region", { name: "Results" }).waitFor({ timeout: 15000 });
+  await settle(club, 1500);
+  await shoot(club, "team-page");
+  await club.context().close();
+});
+
+// Setup — "Manage teams" on what is followed already. Nothing is saved.
+await safely("setup", async () => {
+  const editor = await open();
+  await editor.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await editor.getByText("Manage teams", { exact: true }).first().click();
+  const wizard = editor.getByRole("dialog");
+  await wizard.waitFor({ timeout: 15000 });
+  await settle(editor, 1500);
+  await shoot(editor, "setup");
+  await editor.context().close();
 });
 
 // Themes — Today in the three bases and with a team's colours, as one image.

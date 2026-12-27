@@ -22,7 +22,8 @@ export function useMapIdentify({
   leagues = NONE,
   today = NONE,
 }: {
-  games: readonly MapGame[];
+  /** What says which leagues are on show: only their ids are read. */
+  games: readonly Pick<MapGame, "league_id">[];
   teams: readonly MapTeam[];
   followed: readonly Team[] | undefined;
   leagues: readonly League[] | undefined;
