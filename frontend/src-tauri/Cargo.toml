@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.6.4"
+version = "1.6.5"
 description = "SportsDash — self-hosted sports dashboard (desktop shell)"
 authors = ["Mateusz Pawlowski"]
 license = "MIT"

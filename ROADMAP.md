@@ -81,6 +81,14 @@ for a live sighting.
   phone width, by keyboard, and in the whole app on real data. Not checked:
   the Mac app's own web view, and touch on a real phone. Known gap: soccer's
   leaders carry ESPN's own short codes ("71 ACPASS").
+- **Jordan and the United States at home on the Map** (2026-12-27, 1.6.5) —
+  the last two of the 48 World Cup nations without a home pin. No source has
+  a ground for them: "Jordan" finds the old Formula 1 team, which had even put
+  it at Silverstone in older data, and the record of the United States names
+  no stadium. Both homes are written down now: the Amman International
+  Stadium, and for the United States, which has no home stadium, the national
+  training centre in Fayetteville, Georgia. Known gap: neither has a capacity
+  or a photo.
 - **Games stay on the Map at kick-off, and seven more clubs** (2026-12-27,
   1.6.4) — a game left the Map when its start time passed and came back only
   once ESPN called it live, minutes later. It now stays while it is still
@@ -98,7 +106,8 @@ for a live sighting.
   taken from a tournament fixture again. Clubs TheSportsDB refused to answer
   for are waited on for as long as it shuts, two minutes at a time, instead
   of being recorded as having no stadium. Known gaps: Jordan and the United
-  States have no home pin, and clubs no source knows stay off the Map.
+  States have no home pin (fixed in 1.6.5), and clubs no source knows stay
+  off the Map.
 - **The Map puts games and clubs at the right ground** (2026-12-26, 1.6.2) —
   half of the next three days' games were missing from the Map in the Mac
   app: a fixture says "Villa Park", the stored ground "Villa Park, Aston,
