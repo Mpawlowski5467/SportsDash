@@ -29,7 +29,7 @@ from app.services import (
     wiki,
 )
 from app.services.events import player_status_label
-from app.services.home_grounds import fixtures_name_home
+from app.services.home_grounds import fixtures_name_home, nation_ground
 from app.timeutil import ensure_utc, utcnow
 
 from app.scheduler.common import (
@@ -808,8 +808,10 @@ async def _resolve_team_location(
     if not venue and own_venues:
         venue = own_venues[0]
     if not venue:
-        logger.info("refresh_locations: no venue known for %s — skipping for now", team.id)
-        return None
+        ground = nation_ground(league, team.name)
+        if ground is None:
+            logger.info("refresh_locations: no venue known for %s — skipping for now", team.id)
+        return ground
 
     coords = await geocode_club_ground(venue, country, own_venues)
     if coords is None:

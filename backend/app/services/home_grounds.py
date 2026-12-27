@@ -41,6 +41,28 @@ def fixtures_name_home(league: domain.League | LeagueORM) -> bool:
     return catalog_league is None or not catalog_league.national
 
 
+# Nations TheSportsDB has no stadium for.  Jordan's name finds a Formula 1 team
+# there.  The United States have no home stadium at all (130 different ones up
+# to 2026), so they stand at their national training centre, which is also why
+# the positions are written down: the map still has that as a building site.
+# Both are OpenStreetMap's, read 2026-12-27.
+_NATION_GROUNDS = {
+    "jordan": domain.TeamLocation(
+        venue="Amman International Stadium, Amman, Jordan", lat=31.98515, lon=35.90275
+    ),
+    "united states": domain.TeamLocation(
+        venue="Arthur M. Blank U.S. Soccer National Training Center, Fayetteville, Georgia",
+        lat=33.50041,
+        lon=-84.51397,
+    ),
+}
+
+
+def nation_ground(league: domain.League | LeagueORM, team_name: str) -> domain.TeamLocation | None:
+    """The home of a nation no source has a ground for; ``None`` for a club."""
+    return None if fixtures_name_home(league) else _NATION_GROUNDS.get(team_name.casefold())
+
+
 async def load(session: AsyncSession) -> HomeGrounds:
     """The ground of every located club of the leagues followed in whole.
 

@@ -1317,6 +1317,34 @@ async def test_sweep_never_pins_a_nation_at_a_tournament_hosts_ground(
     assert tsdb.seasons == []  # ESPN's schedule would name the same host
 
 
+async def test_sweep_places_the_two_nations_no_source_has_a_ground_for(
+    db: async_sessionmaker[AsyncSession], tsdb: Tsdb
+) -> None:
+    """Jordan's name finds no soccer team, the United States' a record without a
+    stadium.  A club that shares the name is not at home there."""
+    jordan = CatalogTeam(provider_key="2917", name="Jordan", abbreviation="JOR")
+    usa = CatalogTeam(provider_key="660", name="United States", abbreviation="USA")
+    club = CatalogTeam(provider_key="9", name="Jordan", abbreviation="JRD")
+    tsdb.fields = {"worldcup": [jordan, usa], "mls": [club]}
+    tsdb.unknown = {"Jordan"}
+    tsdb.records = {usa.name: _record(usa.name, "", strLocation="")}
+    await _follow_whole(db, "worldcup", "mls")
+    await _home_fixture(db, "worldcup", usa.name, "Lumen Field")
+
+    await scheduler_stadium_cache.refresh_competition_stadiums()
+
+    rows = await _stadiums(db)
+    assert rows["espn:soccer:2917"]["venue"] == "Amman International Stadium, Amman, Jordan"
+    assert (rows["espn:soccer:2917"]["lat"], rows["espn:soccer:2917"]["lon"]) == (
+        31.98515,
+        35.90275,
+    )
+    assert rows["espn:soccer:660"]["venue"].endswith("Fayetteville, Georgia")
+    assert (rows["espn:soccer:660"]["lat"], rows["espn:soccer:660"]["lon"]) == (33.50041, -84.51397)
+    assert rows["espn:soccer:9"]["lat"] is None
+    assert tsdb.geocoded == []  # the positions are written down
+
+
 # ---------------------------------------------------------------------------
 # Pins saved under older matching rules
 # ---------------------------------------------------------------------------
