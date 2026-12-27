@@ -4,8 +4,8 @@ import { MastheadWordmark } from "../logo/Wordmark";
 import { usePrefersReducedMotion } from "../../lib/usePrefersReducedMotion";
 
 /**
- * Prompt 2 — the app-starting splash. Full screen on ink, the detailed mark
- * assembling wedge-by-wedge (the stagger lives in index.css, keyed off the
+ * The app-starting splash. Full screen on the ground, the mark assembling
+ * wedge-by-wedge (the stagger lives in index.css, keyed off the
  * `.sd-splash-ball` wrapper and the ball's `sd-w*` groups) with the wordmark
  * resolving underneath.
  *
@@ -66,7 +66,7 @@ export default function SportsDashSplash({
       }}
     >
       <span className="sd-splash-ball" style={{ display: "inline-flex", lineHeight: 0 }}>
-        <SportsDashBall size={size} variant="ink" />
+        <SportsDashBall size={size} />
       </span>
 
       <div

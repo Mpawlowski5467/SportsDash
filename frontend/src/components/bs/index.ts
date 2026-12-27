@@ -18,3 +18,9 @@ export { default as ScrollRegion } from "./ScrollRegion";
 export { default as Notice } from "./Notice";
 export { default as Loading } from "./Loading";
 export { default as ScoreFigure } from "./ScoreFigure";
+export {
+  default as SidePanel,
+  PanelBand,
+  PanelFacts,
+  PanelNote,
+} from "./SidePanel";

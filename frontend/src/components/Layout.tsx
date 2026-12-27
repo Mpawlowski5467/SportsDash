@@ -306,7 +306,6 @@ export default function Layout({
             className="flex min-h-14 shrink-0 cursor-pointer select-none items-center gap-2 text-ink sm:min-h-[4.25rem] sm:gap-2.5"
           >
             <SportsDashBall
-              variant="ink"
               className="h-7 w-7 sm:h-[2.125rem] sm:w-[2.125rem]"
             />
             <MastheadWordmark className="text-[1.375rem] sm:text-3xl" />

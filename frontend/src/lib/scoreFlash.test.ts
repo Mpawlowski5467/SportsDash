@@ -13,7 +13,7 @@ const stylesheet = read("../index.css");
 /** Every place a score is drawn. */
 const callers = {
   "components/ScoreTicker.tsx": read("../components/ScoreTicker.tsx"),
-  "components/GameRow.tsx": read("../components/GameRow.tsx"),
+  "components/boxscore/parts.tsx": read("../components/boxscore/parts.tsx"),
   "views/today/GameLists.tsx": read("../views/today/GameLists.tsx"),
   "views/today/LiveHero.tsx": read("../views/today/LiveHero.tsx"),
   "views/calendar/parts.tsx": read("../views/calendar/parts.tsx"),

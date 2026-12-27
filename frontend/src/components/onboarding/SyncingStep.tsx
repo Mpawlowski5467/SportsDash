@@ -66,11 +66,6 @@ export default function SyncingStep({ onDone }: Props) {
     }
   }, [today.data, today.dataUpdatedAt, finish]);
 
-  // The Prompt 3 build loader. No granular backend progress signal exists, so
-  // run its looping demo (cycling status + indeterminate bar) while we poll.
-  return (
-    <div className="flex justify-center py-12">
-      <SetupLoader />
-    </div>
-  );
+  // Nothing says how far the refresh has got, so nothing here pretends to.
+  return <SetupLoader />;
 }

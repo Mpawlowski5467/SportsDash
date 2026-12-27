@@ -10,7 +10,8 @@ const SIDES = ["away", "home"] as const;
  * A soccer match's goals: a strip per team from kick-off to the end of added
  * time with a mark for every goal, and the scorers under it, away on the
  * left as in the rest of the box score. Added time is shaded, and extra time
- * is there when it was played. Renders nothing without goals.
+ * is there when it was played. Renders nothing without goals. The band over
+ * it in the box score names it.
  *
  * The strip is a picture of the minutes written beside the names, so it is
  * hidden from assistive technology and the names carry the team instead.
@@ -30,9 +31,6 @@ export default function GoalClock({
 
   return (
     <div>
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-        Goals
-      </h3>
       <div aria-hidden="true">
         {SIDES.map((side) => (
           <div key={side} className="flex items-center gap-3">

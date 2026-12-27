@@ -252,82 +252,6 @@
   --bs-spot-edge-block: var(--sd-accent-edge-block, #101418);
 }
 
-/* ── The legacy ramp ─────────────────────────────────────────────────────
- * Components written before Box Score colour themselves with Tailwind's
- * zinc / amber / red / emerald utilities, which compile to these palette
- * variables. Pointing the ramp at the tokens brings them into every theme
- * without touching their markup. It is a bridge: new code uses the token
- * utilities (bg-sheet, text-ink, border-rule, …), and a family leaves this
- * block when nothing uses it any more.
- *
- * The old accent was amber TEXT. Box Score has no accent text, so amber
- * resolves to ink: emphasis by weight, not by colour.
- *
- * A custom property is substituted where it is declared, so the ramp is
- * declared again on the two scopes that change what the tokens mean;
- * otherwise a legacy utility inside the score line would keep the page's ink.
- */
-:root,
-[data-theme],
-.bs-inverse,
-.bs-band {
-  --color-zinc-950: var(--bs-ground); /* app backdrop          */
-  --color-zinc-900: var(--bs-sheet); /* card / panel surface   */
-  --color-zinc-800: var(--bs-hair); /* borders / chip fill     */
-  --color-zinc-700: var(--bs-rule); /* stronger borders        */
-  --color-zinc-600: color-mix(in srgb, var(--bs-muted) 60%, var(--bs-rule));
-  --color-zinc-500: var(--bs-muted); /* faint label text       */
-  --color-zinc-400: var(--bs-ink-2); /* secondary text         */
-  --color-zinc-300: var(--bs-ink); /* body text                */
-  --color-zinc-200: var(--bs-ink); /* strong text              */
-  --color-zinc-100: var(--bs-ink); /* heading text             */
-
-  --color-amber-200: var(--bs-ink);
-  --color-amber-300: var(--bs-ink);
-  --color-amber-400: var(--bs-ink);
-  --color-amber-500: var(--bs-ink);
-  --color-amber-900: var(--bs-tint);
-  --color-amber-950: var(--bs-tint);
-
-  --color-red-300: var(--bs-alert);
-  --color-red-400: var(--bs-alert);
-  --color-red-500: var(--bs-alert);
-  --color-red-900: color-mix(in srgb, var(--bs-alert) 14%, var(--bs-sheet));
-  --color-red-950: color-mix(in srgb, var(--bs-alert) 8%, var(--bs-sheet));
-
-  --color-emerald-200: var(--bs-ink);
-  --color-emerald-300: var(--bs-ink);
-  --color-emerald-400: var(--bs-ink);
-  --color-emerald-500: var(--bs-ink);
-  --color-emerald-900: var(--bs-tint);
-
-  /* Strays outside the four families: a second chart series, two status
-   * chips. The playing-surface greens and yellows in LineupView are
-   * illustrations, not theme colours, and are left alone. */
-  --color-sky-400: var(--bs-ink-2);
-  --color-sky-500: var(--bs-ink-2);
-  --color-rose-400: var(--bs-alert);
-  --color-orange-400: var(--bs-ink);
-  --color-orange-500: var(--bs-ink);
-}
-
-/* High contrast lifts its rule and hairline greys so a border is a real
- * edge. The legacy markup also uses those two stops as FILLS under text,
- * where the lifted greys would drop white text under AAA; here they stay
- * dark (white reads at 10.9:1 and 7.1:1). */
-[data-theme="contrast"],
-[data-theme="contrast"] :is(.bs-inverse, .bs-band) {
-  --color-zinc-800: #3d3d3d;
-  --color-zinc-700: #595959;
-}
-
-/* Tailwind's radius scale is flattened in @theme above; these two are not
- * on the scale (`rounded` is a fixed 0.25rem, `rounded-full` is infinite). */
-.rounded,
-.rounded-full {
-  border-radius: 0;
-}
-
 /* The sticky masthead's height, for everything that sits under it (the
  * score line, the side drawers, the map). One 68px row from 1280px; below
  * that the nav takes a second 44px row, and the first row is 56px on a
@@ -994,136 +918,10 @@ body {
   }
 }
 
-/*
- * ─────────────────────────────────────────────────────────────────────────
- * Column layout
- * ─────────────────────────────────────────────────────────────────────────
- * The typography layer the app went without. Before this, 149 of 150 text
- * elements on a page sat between 11px and 14px: page titles, section
- * headings, team names, stat values and footnotes were all within 3px of
- * each other, which is why the UI read as flat however the color was
- * tuned. Themes remap COLOR only, so no amount of palette work could fix
- * it.
- *
- * The scale below is the fix, and it is deliberately small — six sizes
- * with real gaps between them, plus a reading measure and two rule
- * weights. Views compose these classes instead of inventing per-component
- * `text-[11px]`, so the ramp cannot drift again.
- *
- * Heading face is a var, not a constant: `--sd-font-heading` defaults to
- * the self-hosted Space Grotesk, and newsprint points it back at its serif
- * so the editorial theme keeps its masthead. See the fonts note further
- * down for why the wordmark itself must never follow `--font-sans`.
- */
-
-:root {
-  /* rem, so the kiosk scale reaches the column as well as the type. */
-  --sd-measure: 58.75rem; /* 940px: the reading column              */
-  --sd-measure-wide: 73.75rem; /* 1180px: month grid / map chrome   */
-  --sd-font-heading: var(--sd-font-display);
-}
-
-.sd-measure {
-  max-width: var(--sd-measure);
-  margin-inline: auto;
-}
-
-.sd-measure-wide {
-  max-width: var(--sd-measure-wide);
-  margin-inline: auto;
-}
-
-/* ── Type scale ───────────────────────────────────────────────────────── */
-
-.sd-title {
-  font-family: var(--sd-font-heading);
-  font-size: 1.875rem; /* 30px */
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-}
-
-.sd-title-sm {
-  font-family: var(--sd-font-heading);
-  font-size: 1.25rem; /* 20px */
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-}
-
-.sd-lede {
-  font-size: 1.1875rem; /* 19px — the primary line of a row */
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-}
-
-.sd-body {
-  font-size: 0.9375rem; /* 15px */
-  line-height: 1.45;
-}
-
-.sd-meta {
-  font-size: 0.8125rem; /* 13px — venue, broadcast, source */
-}
-
-.sd-micro {
-  font-size: 0.6875rem; /* 11px — the floor; nothing smaller */
-}
-
-.sd-eyebrow {
-  font-family: var(--sd-font-heading);
-  font-size: 0.75rem; /* 12px */
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-}
-
-/* Figures: tabular so columns of numbers line up, in the heading face so
- * scores and times read as data rather than prose. */
-.sd-figure {
-  font-family: var(--sd-font-heading);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── Rules ────────────────────────────────────────────────────────────────
- * Column separates with rules, not card borders and fills. Two weights
- * only: `sd-rule` under a section heading, `sd-hair` between rows. */
-
-.sd-rule {
-  border-bottom: 2px solid var(--color-zinc-700);
-}
-
-.sd-hair {
-  border-top: 1px solid var(--color-zinc-800);
-}
-
-/* A listing row: fixed gutter (time or date), the content, a trailing
- * figure. The gutter is what makes a column of rows scannable. */
-.sd-row {
-  display: grid;
-  grid-template-columns: 6.75rem 1fr auto;
-  align-items: baseline;
-  gap: 1.5rem;
-}
-
-@media (max-width: 640px) {
-  /* Two columns at phone widths, which means the trailing figure has to be
-   * told where to go: auto-placement drops it into the gutter on the next
-   * row, left-aligned under the time, which reads as a stray value. Put it
-   * under the content it belongs to instead. */
-  .sd-row {
-    grid-template-columns: 5.25rem 1fr;
-  }
-
-  .sd-row > :last-child {
-    grid-column: 2;
-  }
-}
-
 /* Thin scrollbars that follow the active palette. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-zinc-700) var(--color-zinc-950);
+  scrollbar-color: var(--bs-rule) var(--bs-ground);
 }
 
 *::-webkit-scrollbar {
@@ -1132,28 +930,27 @@ body {
 }
 
 *::-webkit-scrollbar-track {
-  background: var(--color-zinc-950);
+  background: var(--bs-ground);
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: var(--color-zinc-700);
-  border-radius: 4px;
-  border: 2px solid var(--color-zinc-950);
+  background-color: var(--bs-rule);
+  border: 2px solid var(--bs-ground);
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-zinc-600);
+  background-color: var(--bs-muted);
 }
 
 /*
  * ─────────────────────────────────────────────────────────────────────────
  * Animations (Phase 11)
  * ─────────────────────────────────────────────────────────────────────────
- * Subtle, theme-aware motion: view/tab transitions, card hover lift, a
+ * Subtle, theme-aware motion: view/tab transitions, side panels, a
  * score-change flash, and a fade/stagger-in for grids and tables. Pure CSS,
  * no animation dependency. Everything is theme-agnostic — it animates
- * transforms / opacity and uses the active palette vars for any color, so it
- * reads correctly in all four themes and the stadium accent.
+ * transforms / opacity and takes any colour from the tokens, so it reads
+ * correctly in every theme.
  *
  * ALL motion lives behind `prefers-reduced-motion: no-preference`, so the
  * reduce setting is a genuine no-op: elements simply render in their final
@@ -1162,13 +959,6 @@ body {
  * mounted) view containers — these styles only decorate that swap and never
  * interfere with the rotation timer.
  */
-
-/* Default (reduced-motion-safe) state — no animation classes do anything
- * unless the no-preference media query below opts them in. */
-.sd-logo {
-  /* A faint surface so transparent PNG crests stay visible on any theme. */
-  background-color: color-mix(in srgb, var(--color-zinc-100) 6%, transparent);
-}
 
 /* Honor reduced motion for the existing live-dot pulses (Tailwind's
  * `animate-ping`/`animate-pulse` don't opt out on their own). The dot stays
@@ -1181,28 +971,29 @@ body {
   }
 }
 
-/* Status badge gets a soft fade-in so a phase change (scheduled → live →
- * final) doesn't pop. */
-.sd-status {
-  animation: sd-status-in 240ms ease-out both;
-}
-
-@keyframes sd-status-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sd-status {
-    animation: none;
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
+  /* A side panel (box score, leaderboard, team page) slides in from the
+   * edge it hangs on while the page behind it dims. */
+  .sd-panel-in {
+    animation: sd-panel-in 260ms ease-out both;
+  }
+
+  .sd-scrim-in {
+    animation: sd-scrim-in 260ms ease-out both;
+  }
+
+  @keyframes sd-panel-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes sd-scrim-in {
+    from {
+      opacity: 0;
+    }
+  }
+
   /* View / tab transition: the newly-activated view container fades + rises
    * slightly. App keeps visited views mounted and toggles `hidden` per tab;
    * display:none → visible restarts this animation, so the swap animates on
@@ -1220,24 +1011,6 @@ body {
       opacity: 1;
       transform: none;
     }
-  }
-
-  /* Card hover lift — applied alongside the existing hover utilities so the
-   * border/background hover still works; this just adds a gentle raise. */
-  .sd-card {
-    transition:
-      transform 160ms ease,
-      box-shadow 160ms ease,
-      border-color 160ms ease,
-      background-color 160ms ease;
-    will-change: transform;
-  }
-  .sd-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.45);
-  }
-  .sd-card:active {
-    transform: translateY(0);
   }
 
   /* Score-change flash. `.sd-score` is the figure and never animates by
@@ -1338,26 +1111,15 @@ body {
  * ─────────────────────────────────────────────────────────────────────────
  * SportsDash logo + loaders
  * ─────────────────────────────────────────────────────────────────────────
- * The shared ball mark (components/logo) and the four loaders
- * (components/loaders) built on top of it. Brand typography comes from the
- * self-hosted faces in fonts.css, surfaced here as --sd-font-display /
- * --sd-font-mono so the wordmark stays Space Grotesk / Space Mono in EVERY
- * theme — it must NOT pick up newsprint's serif --font-sans remap.
+ * The shared ball mark (components/logo) and the three loaders
+ * (components/loaders) built on top of it: the everyday spinner, the boot
+ * splash and the end of setup.
  *
  * Motion follows the house rule used above: every animation is gated behind
  * `prefers-reduced-motion: no-preference`, so the reduce setting renders the
  * fully-assembled mark with no motion (each loader's base/static styles are
- * its reduced-motion state). The brand orange #E8643C is the loaders' accent
- * and is intentionally separate from the app's amber UI accent.
+ * its reduced-motion state).
  */
-
-:root {
-  --sd-font-display:
-    "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    sans-serif;
-  --sd-font-mono:
-    "Space Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-}
 
 /* Keyframes. One shared 360° rotation, run at different speeds/easings per
  * loader; the splash assembly trio shares a 2.8s period so it stays in sync. */
@@ -1424,61 +1186,38 @@ body {
     transform: scale(1.055);
   }
 }
-@keyframes sd-dot {
-  0%,
-  100% {
-    opacity: 0.3;
+/* A quarter-width block crossing its track, from off one end to off the other. */
+@keyframes sd-slide {
+  from {
+    transform: translateX(-100%);
   }
-  50% {
-    opacity: 1;
-  }
-}
-@keyframes sd-bar {
-  0% {
-    width: 5%;
-  }
-  90% {
-    width: 100%;
-  }
-  100% {
-    width: 100%;
+  to {
+    transform: translateX(400%);
   }
 }
 
 /* Centre the transform on every animated mark/overlay (no-op until motion
  * is opted in below). */
 .sd-roll,
-.sd-mini-spin,
-.sd-orbit,
 .sd-breathe,
 .sd-splash-ball {
   transform-origin: center;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Prompt 1 — everyday spinner: a real "roll", not a flat mechanical spin. */
+  /* The everyday spinner: a real "roll", not a flat mechanical spin. */
   .sd-roll {
     animation: sd-rotate360 1.5s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
   }
-  /* Prompt 4 — mini spinner. */
-  .sd-mini-spin {
-    animation: sd-rotate360 1s linear infinite;
-  }
-  /* Prompt 3 — setup loader: breathing mark + orbiting accent arc + dot. */
+  /* The end of setup: a breathing mark over a block that keeps crossing. */
   .sd-breathe {
     animation: sd-breathe 2.4s ease-in-out infinite;
   }
-  .sd-orbit {
-    animation: sd-rotate360 1.05s linear infinite;
-  }
-  .sd-setup-dot {
-    animation: sd-dot 1s ease-in-out infinite;
-  }
-  .sd-setup-bar-fill--demo {
-    animation: sd-bar 6.4s ease-in-out infinite;
+  .sd-slide {
+    animation: sd-slide 1.8s ease-in-out infinite;
   }
 
-  /* Prompt 2 — splash: the whole mark pops while each wedge group and the
+  /* The splash: the whole mark pops while each wedge group and the
    * separators group fade in on a 0.1s stagger; the wordmark resolves under
    * it. All 2.8s so they loop in sync. */
   .sd-splash-ball {

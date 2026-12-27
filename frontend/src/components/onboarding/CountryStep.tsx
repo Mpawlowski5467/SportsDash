@@ -25,22 +25,23 @@
 import { useMemo } from "react";
 
 import type { CatalogCountry, CatalogLeague } from "../../types";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./buttons";
+import { SectionHead } from "../bs";
+import { CELL_GRID, cellClass } from "./cells";
+import { Check } from "./WizardFrame";
+
+const leaguesOf = (count: number): string =>
+  `${count} ${count === 1 ? "league" : "leagues"}`;
 
 export default function CountryStep({
   countries,
   leagues,
   selectedCodes,
   onToggle,
-  onContinue,
-  onSkip,
 }: {
   countries: CatalogCountry[];
   leagues: CatalogLeague[];
   selectedCodes: string[];
   onToggle: (code: string) => void;
-  onContinue: () => void;
-  onSkip: () => void;
 }) {
   const selected = useMemo(() => new Set(selectedCodes), [selectedCodes]);
 
@@ -54,78 +55,50 @@ export default function CountryStep({
   );
 
   return (
-    <div className="space-y-6">
-      <header className="sd-rule pb-4">
-        <h2 className="sd-title text-zinc-100">Where do you watch?</h2>
-        <p className="sd-body mt-2 max-w-prose text-pretty text-zinc-400">
-          Pick the countries whose leagues you follow and the next step narrows
-          to them. Everything that belongs to no single country — the Champions
-          League, the World Cup, the NBA, the tours — is offered either way.
-        </p>
-      </header>
-
-      <div
-        role="group"
-        aria-label="Countries"
-        className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4"
-      >
-        {countries.map((country) => {
-          const active = selected.has(country.code);
-          return (
-            // The whole card is the button — there is nothing else inside it
-            // to click, so it needs none of the overlay the league card uses.
-            <button
-              key={country.code}
-              type="button"
-              onClick={() => onToggle(country.code)}
-              aria-pressed={active}
-              className={
-                "flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-left transition-colors " +
-                (active
-                  ? "border-amber-400/60 bg-amber-500/10"
-                  : "border-zinc-800 bg-zinc-900/40 hover:border-zinc-700")
-              }
-            >
-              <span
+    <section>
+      <SectionHead
+        title="Countries"
+        note={
+          <span aria-live="polite">
+            {selected.size === 0
+              ? "None picked: the next step shows every league"
+              : `${selected.size} picked, ${leaguesOf(chosenLeagueCount)} to choose from next`}
+          </span>
+        }
+      />
+      <div className="bs-sheet overflow-hidden">
+        <div
+          role="group"
+          aria-label="Countries"
+          className={CELL_GRID + " sm:grid-cols-3"}
+        >
+          {countries.map((country) => {
+            const active = selected.has(country.code);
+            return (
+              <button
+                key={country.code}
+                type="button"
+                onClick={() => onToggle(country.code)}
+                aria-pressed={active}
                 className={
-                  "sd-body min-w-0 truncate font-medium " +
-                  (active ? "text-amber-300" : "text-zinc-300")
+                  cellClass(active) +
+                  " flex min-h-[3.75rem] min-w-0 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left sm:px-4"
                 }
               >
-                {country.name}
-              </span>
-              <span
-                className={
-                  "sd-micro shrink-0 rounded-full px-1.5 py-0.5 font-semibold tabular-nums " +
-                  (active
-                    ? "bg-amber-400/20 text-amber-200"
-                    : "bg-zinc-800 text-zinc-400")
-                }
-                aria-label={`${country.league_count} ${
-                  country.league_count === 1 ? "league" : "leagues"
-                }`}
-              >
-                {country.league_count}
-              </span>
-            </button>
-          );
-        })}
+                <span className="min-w-0">
+                  <span className="block font-semibold leading-tight [overflow-wrap:anywhere]">
+                    {country.name}
+                  </span>
+                  <span className="block text-sm text-muted">
+                    {leaguesOf(country.league_count)}
+                  </span>
+                </span>
+                {active && <Check />}
+              </button>
+            );
+          })}
+        </div>
       </div>
-
-      <p className="sd-meta text-zinc-500" aria-live="polite">
-        {selected.size === 0
-          ? "No countries picked — the next step will show every league."
-          : `${selected.size} ${selected.size === 1 ? "country" : "countries"} · ${chosenLeagueCount} ${chosenLeagueCount === 1 ? "league" : "leagues"} to choose from next`}
-      </p>
-
-      <footer className="flex items-center justify-between border-t border-zinc-800 pt-4">
-        <button type="button" onClick={onSkip} className={SECONDARY_BUTTON}>
-          Skip
-        </button>
-        <button type="button" onClick={onContinue} className={PRIMARY_BUTTON}>
-          Continue
-        </button>
-      </footer>
-    </div>
+    </section>
   );
 }

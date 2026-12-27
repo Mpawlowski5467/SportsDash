@@ -7,14 +7,13 @@ import {
   useResults,
   useRoster,
   useSchedule,
+  useStandings,
   useTeams,
 } from "../hooks";
 import { localDayOffset } from "../lib/time";
-import type { Game } from "../types";
-import TeamProfileView, {
-  type Outcome,
-  type TeamProfile,
-} from "./TeamProfileView";
+import { isIndividualSport } from "../lib/labels";
+import { seasonLine } from "./team/model";
+import TeamProfileView, { type TeamProfile } from "./TeamProfileView";
 
 /**
  * App-wide "open this team / nation" handles so any view (standings rows, the
@@ -83,32 +82,6 @@ export function TeamDetailProvider({
   );
 }
 
-/** Win/loss/draw for `self` in a game; null when undecided. */
-function outcomeOf(game: Game, self: string): Outcome | null {
-  const homeMine = game.home.name === self;
-  const mine = homeMine ? game.home : game.away;
-  const theirs = homeMine ? game.away : game.home;
-  if (mine.score === null || theirs.score === null) return null;
-  if (mine.score > theirs.score) return "W";
-  if (mine.score < theirs.score) return "L";
-  return "D";
-}
-
-/** Recent form (newest-first, up to 5) + a W-D-L record from results. */
-function formAndRecord(
-  results: Game[],
-  self: string,
-): { form: Outcome[]; record: string | null } {
-  const outcomes = results
-    .map((g) => outcomeOf(g, self))
-    .filter((o): o is Outcome => o !== null);
-  if (outcomes.length === 0) return { form: [], record: null };
-  const w = outcomes.filter((o) => o === "W").length;
-  const d = outcomes.filter((o) => o === "D").length;
-  const l = outcomes.filter((o) => o === "L").length;
-  return { form: outcomes.slice(0, 5), record: `${w}-${d}-${l}` };
-}
-
 // --- Followed team: full dashboard from the per-team endpoints --------------
 
 function FollowedTeamLoader({
@@ -126,8 +99,12 @@ function FollowedTeamLoader({
   const newsQuery = useNews({ teamId });
 
   const team = teamsQuery.data?.teams.find((t) => t.id === teamId);
-  const leagueName =
-    teamsQuery.data?.leagues.find((l) => l.id === team?.league_id)?.name ?? "";
+  const league = teamsQuery.data?.leagues.find((l) => l.id === team?.league_id);
+  // The season's record and the place in the table. A ranking of people has
+  // neither, and the table is the one the League view already asks for.
+  const standings = useStandings(
+    league === undefined || isIndividualSport(league.sport) ? undefined : league.id,
+  ).data;
   const stadiumRow = mapQuery.data?.teams.find((t) => t.team_id === teamId);
 
   const profile: TeamProfile | null = useMemo(() => {
@@ -136,17 +113,14 @@ function FollowedTeamLoader({
       .filter((g) => g.phase === "scheduled" || g.phase === "in_progress")
       .slice(0, 6);
     const results = (resultsQuery.data ?? []).slice(0, 8);
-    const { form, record } = formAndRecord(results, team.name);
     return {
       name: team.name,
       abbreviation: team.abbreviation,
-      logoUrl: team.logo_url,
       color: team.color,
-      subtitle: leagueName,
-      rank: null,
-      record,
-      points: null,
-      form,
+      leagueId: team.league_id,
+      sport: league?.sport ?? null,
+      subtitle: league?.name ?? "",
+      season: seasonLine(standings, (row) => row.team_id === teamId),
       nextMatch: fixtures[0] ?? null,
       fixtures,
       results,
@@ -165,13 +139,14 @@ function FollowedTeamLoader({
       descriptionSource: stadiumRow?.description_source ?? null,
       founded: stadiumRow?.founded_year ?? null,
     };
-  }, [team, leagueName, scheduleQuery.data, resultsQuery.data, rosterQuery.data, newsQuery.data, stadiumRow]);
+  }, [team, teamId, league, standings, scheduleQuery.data, resultsQuery.data, rosterQuery.data, newsQuery.data, stadiumRow]);
 
   return (
     <TeamProfileView
       profile={profile}
       isLoading={!team && teamsQuery.isLoading}
       isError={teamsQuery.isError && !team}
+      onRetry={() => void teamsQuery.refetch()}
       onClose={onClose}
     />
   );
@@ -188,7 +163,7 @@ function NationLoader({
   name: string;
   onClose: () => void;
 }) {
-  const { data, isLoading, isError } = useNation(leagueId, name);
+  const { data, isLoading, isError, refetch } = useNation(leagueId, name);
   const mapQuery = useMap();
 
   // This nation is plotted on the map, so the stadium cache already knows its
@@ -210,29 +185,33 @@ function NationLoader({
   // those teams have fixtures/results to fill the page instead.
   const homeGround = mapRow && !mapRow.next_opponent ? mapRow : null;
 
+  const league = useTeams().data?.leagues.find((entry) => entry.id === leagueId);
+  const sport = league?.sport ?? mapRow?.sport ?? null;
+  // Any team in a table that is not followed opens here, a basketball club
+  // as much as a nation, so its record comes from the table it was opened
+  // from and is written the sport's own way.
+  const standings = useStandings(
+    league === undefined || isIndividualSport(league.sport) ? undefined : leagueId,
+  ).data;
+
   const profile: TeamProfile | null = useMemo(() => {
     // Prefer the live /nation dashboard; fall back to the map row so a plotted
     // team still gets a page even if /nation has nothing for it.
     if (!data && !mapRow) return null;
-    const standing = data?.standing ?? null;
-    const record =
-      standing !== null
-        ? `${standing.wins}-${standing.draws ?? 0}-${standing.losses}`
-        : null;
-    const { form } = data ? formAndRecord(data.results, data.name) : { form: [] };
     const fixtures = data?.fixtures ?? [];
     const results = data?.results ?? [];
     return {
       name: data?.name ?? mapRow?.name ?? name,
       abbreviation: data?.abbreviation ?? mapRow?.abbreviation ?? null,
-      logoUrl: data?.logo_url ?? mapRow?.logo_url ?? null,
       color: data?.color ?? mapRow?.color ?? null,
+      leagueId,
+      sport,
       subtitle:
         data?.group ?? data?.league_name ?? mapRow?.group ?? mapRow?.league_name ?? "",
-      rank: standing?.rank ?? null,
-      record,
-      points: standing?.points ?? null,
-      form,
+      season: seasonLine(
+        standings,
+        (row) => row.team_name.trim().toLowerCase() === target,
+      ),
       nextMatch: fixtures[0] ?? null,
       fixtures: fixtures.slice(0, 6),
       results: results.slice(0, 8),
@@ -251,7 +230,7 @@ function NationLoader({
       descriptionSource: homeGround?.description_source ?? null,
       founded: homeGround?.founded_year ?? null,
     };
-  }, [data, mapRow, homeGround, name]);
+  }, [data, mapRow, homeGround, name, target, leagueId, sport, standings]);
 
   return (
     <TeamProfileView
@@ -260,6 +239,7 @@ function NationLoader({
       // map row lets the page render immediately and enrich when data lands.
       isLoading={isLoading && !mapRow && !data}
       isError={isError && !mapRow}
+      onRetry={() => void refetch()}
       onClose={onClose}
     />
   );

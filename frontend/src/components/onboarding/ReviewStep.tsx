@@ -1,160 +1,109 @@
-import { useMemo } from "react";
-import { useSetupLeagues } from "../../hooks";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./buttons";
+import type { CatalogTeam } from "../../types";
+import { SectionHead, TeamBlock } from "../bs";
+import { CELL_GRID } from "./cells";
 import type { LeagueFollow, RemovedFollow } from "./selection";
-import MiniSpinner from "../loaders/MiniSpinner";
 
 export interface Props {
-  mode: "first-run" | "manage";
   // What the save will follow: each league in whole or by its picks, with
   // the leagues that ended up with neither already left out.
   follows: LeagueFollow[];
   // What the save will unfollow, compared with the set the wizard opened on.
   // Always empty for a first run, which opened on nothing.
   removed: RemovedFollow[];
-  pending: boolean;
-  error: string | null;
-  onBack: () => void;
-  onConfirm: () => void;
+  leagueName: (leagueId: string) => string;
+  /** What a league followed whole brings: "Every race". */
+  everything: (leagueId: string) => string;
 }
 
-/** Confirmation screen: chips of chosen teams + whole-competition follows. */
-export default function ReviewStep({
-  mode,
-  follows,
-  removed,
-  pending,
-  error,
-  onBack,
-  onConfirm,
-}: Props) {
-  const leaguesQuery = useSetupLeagues();
-
-  const nameById = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const league of leaguesQuery.data?.leagues ?? []) {
-      map[league.id] = league.name;
-    }
-    return map;
-  }, [leaguesQuery.data]);
-
-  const hasSelections = follows.length > 0;
-
+/** Teams side by side, to read rather than to press. */
+function TeamCells({ teams }: { teams: readonly CatalogTeam[] }) {
   return (
-    <div className="space-y-6">
-      <header>
-        <h2 className="text-xl font-semibold text-zinc-100">
-          Review your picks
-        </h2>
-        <p className="mt-1 text-sm text-zinc-400">
-          {mode === "manage"
-            ? "SportsDash will follow exactly these. Everything you kept stays as it is."
-            : "SportsDash will follow these."}
-        </p>
-      </header>
+    <ul className={"m-0 list-none p-0 " + CELL_GRID + " sm:grid-cols-3"}>
+      {teams.map((team) => (
+        <li
+          key={team.provider_key}
+          className="flex min-h-[3.25rem] min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4"
+        >
+          <TeamBlock
+            name={team.name}
+            abbreviation={team.abbreviation}
+            color={team.color}
+          />
+          <span className="min-w-0 font-semibold leading-tight [overflow-wrap:anywhere]">
+            {team.name}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
-      {hasSelections ? (
-        <div className="space-y-4">
-          {follows.map((follow) => (
-            <section key={follow.leagueId}>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                {nameById[follow.leagueId] ?? follow.leagueId}
-              </h3>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {follow.followAll ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/60 bg-emerald-500/15 px-3 py-1 text-sm text-emerald-200">
-                    <span aria-hidden="true">✓</span>
-                    <span className="font-medium">Entire league — every game</span>
-                  </span>
-                ) : (
-                  follow.teams.map((team) => (
-                    <span
-                      key={team.provider_key}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-sm text-zinc-200"
-                    >
-                      <span className="font-medium">{team.name}</span>
-                      <span className="text-xs text-zinc-500">
-                        {team.abbreviation}
-                      </span>
-                    </span>
-                  ))
-                )}
+/**
+ * What the save will unfollow. It deletes what is stored for each, and
+ * nothing else on the page shows an absence: a league toggled off by a stray
+ * click simply is not listed. So what is going is spelled out, and first,
+ * where it is on screen with Confirm at any size.
+ */
+function Removed({
+  removed,
+  leagueName,
+  everything,
+}: Pick<Props, "removed" | "leagueName" | "everything">) {
+  return (
+    <section aria-label="Will be unfollowed">
+      <SectionHead title="Will be unfollowed" />
+      <div className="bs-sheet overflow-hidden">
+        <p className="m-0 px-4 py-4 font-semibold text-alert">
+          Their stored games, rosters and alert settings are deleted.
+        </p>
+        {removed.map((entry) => (
+          <div key={entry.leagueId} className="border-t border-rule">
+            <h3 className="bs-label m-0 bg-tint px-4 py-2">
+              {leagueName(entry.leagueId)}
+              {entry.leagueRemoved && ": the whole league"}
+            </h3>
+            {entry.followAllRemoved && (
+              <p className="m-0 border-t border-hair px-4 py-3 font-semibold">{everything(entry.leagueId)}</p>
+            )}
+            {entry.teams.length > 0 && (
+              <div className="border-t border-hair">
+                <TeamCells teams={entry.teams} />
               </div>
-            </section>
-          ))}
-        </div>
-      ) : (
-        <p className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-4 py-3 text-sm text-zinc-400">
-          Nothing selected yet — go back and pick a team or follow a whole
-          league.
-        </p>
-      )}
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
-      {/* The save deletes what it unfollows, and nothing above shows an
-          absence: a league toggled off by a stray click simply is not
-          listed. So what is going is spelled out, right above Confirm. */}
+/** The last look: what goes, then what is followed, league by league. */
+export default function ReviewStep({ follows, removed, leagueName, everything }: Props) {
+  return (
+    <div className="flex flex-col gap-7">
       {removed.length > 0 && (
-        <div className="space-y-4 rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3">
-          <p className="text-sm font-medium text-red-300">
-            Will be unfollowed — their stored games, rosters and alert
-            settings are deleted
-          </p>
-          {removed.map((entry) => (
-            <section key={entry.leagueId}>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                {nameById[entry.leagueId] ?? entry.leagueId}
-                {entry.leagueRemoved && " — the whole league"}
-              </h3>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {entry.followAllRemoved && (
-                  <span className="inline-flex items-center rounded-full border border-red-900/60 bg-zinc-900 px-3 py-1 text-sm font-medium text-zinc-200">
-                    Entire league — every game
-                  </span>
-                )}
-                {entry.teams.map((team) => (
-                  <span
-                    key={team.provider_key}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-red-900/60 bg-zinc-900 px-3 py-1 text-sm text-zinc-200"
-                  >
-                    <span className="font-medium">{team.name}</span>
-                    <span className="text-xs text-zinc-500">
-                      {team.abbreviation}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+        <Removed removed={removed} leagueName={leagueName} everything={everything} />
       )}
-
-      {error !== null && (
-        <div className="rounded-md border border-red-900/50 bg-red-950/30 px-3 py-2">
-          <p className="text-sm text-red-300">
-            Couldn&rsquo;t save your picks — {error}
-          </p>
-        </div>
+      {follows.length === 0 && (
+        <p className="m-0 text-ink-2">
+          Nothing selected yet. Go back and pick a team, or follow a whole league.
+        </p>
       )}
-
-      <footer className="flex items-center justify-between border-t border-zinc-800 pt-4">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={pending}
-          className={SECONDARY_BUTTON}
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={pending || !hasSelections}
-          className={PRIMARY_BUTTON}
-        >
-          {pending && <MiniSpinner size={16} />}
-          {pending ? "Saving…" : "Confirm"}
-        </button>
-      </footer>
+      {follows.map(({ leagueId, followAll, teams }) => (
+        <section key={leagueId} aria-label={leagueName(leagueId)}>
+          <SectionHead
+            title={leagueName(leagueId)}
+            note={followAll ? "Whole league" : undefined}
+          />
+          <div className="bs-sheet overflow-hidden">
+            {followAll ? (
+              <p className="m-0 px-4 py-4 font-semibold">{everything(leagueId)}</p>
+            ) : (
+              <TeamCells teams={teams} />
+            )}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

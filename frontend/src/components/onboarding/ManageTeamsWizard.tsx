@@ -17,11 +17,10 @@
 
 import { useState } from "react";
 import { useSetupSelection } from "../../hooks";
-import { SECONDARY_BUTTON } from "./buttons";
+import { Loading, Notice } from "../bs";
 import { apiErrorMessage } from "./errors";
 import { useModalChrome } from "../modalChrome";
 import { seedFromSelection, type WizardSeed } from "./selection";
-import MiniSpinner from "../loaders/MiniSpinner";
 import OnboardingWizard from "./OnboardingWizard";
 import WizardFrame from "./WizardFrame";
 
@@ -43,24 +42,19 @@ function SelectionLoadingPanel({
   const dialogRef = useModalChrome(onClose);
   return (
     <WizardFrame dialogRef={dialogRef} onClose={onClose}>
-      {error === null ? (
-        <div className="flex justify-center py-16">
-          <MiniSpinner size={20} label="Loading your teams" />
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3">
-          <p className="min-w-0 truncate text-sm text-red-300">
-            Couldn&rsquo;t load what you follow — {error}
-          </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className={`shrink-0 ${SECONDARY_BUTTON}`}
+      <div className="mx-auto w-full max-w-[80rem] px-4 py-7 sm:px-6">
+        {error === null ? (
+          <Loading label="Loading your teams" rows={8} />
+        ) : (
+          <Notice
+            title="Your teams"
+            alert
+            action={{ label: "Retry", onClick: onRetry }}
           >
-            Retry
-          </button>
-        </div>
-      )}
+            {`Couldn’t load what you follow: ${error}`}
+          </Notice>
+        )}
+      </div>
     </WizardFrame>
   );
 }
