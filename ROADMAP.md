@@ -66,6 +66,14 @@ for a live sighting.
 
 ## ✅ Recently shipped
 
+- **Games stay on the Map at kick-off, and two more clubs** (2026-12-27,
+  1.6.4) — a game left the Map when its start time passed and came back only
+  once ESPN called it live, minutes later. It now stays while it is still
+  listed as scheduled, for up to eight hours. AC Horsens and Sønderjyske had
+  no pin because the Danish league is on its winter break and no home game
+  was stored: a club nothing else can place is now looked up in ESPN's season
+  schedule. Known gaps: KVC Westerlo, Waasland-Beveren, Athletico-PR,
+  Kalamata and IFK Norrköping stay off the Map.
 - **National teams at home, and fewer missing clubs** (2026-12-26, 1.6.3) —
   months after the World Cup all 48 nations still stood at the ground of
   their last match, and seven had a host's stadium saved as their home
