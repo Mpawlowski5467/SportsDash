@@ -202,3 +202,32 @@ async def test_geocode_does_not_read_a_name_in_another_alphabet_as_any_name(
 async def test_geocode_ignores_a_malformed_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     _answers(monkeypatch, {"class": "leisure", "type": "stadium", "name": "Harbour Stadium"})
     assert await geocode.geocode("Harbour Stadium") is None
+
+
+async def test_geocode_venue_asks_for_the_name_the_map_has(monkeypatch) -> None:
+    """The map finds neither ground under the name TheSportsDB or ESPN gives."""
+    calls: list[str] = []
+
+    async def fake_geocode(query: str, *, countries: tuple[str, ...] = ()):
+        calls.append(query)
+        return None
+
+    monkeypatch.setattr(geocode, "geocode", fake_geocode)
+    await geocode.geocode_venue("Östgötaporten, Norrköping, Sweden", countries=("se",))
+    await geocode.geocode_venue("Dimotiko Stadio Kalamatas", countries=("gr",))
+    await geocode.geocode_venue("Het Kuipje")
+    assert calls == ["PlatinumCars Arena", "Δημοτικό Στάδιο Καλαμάτας", "Het Kuipje"]
+
+
+def test_a_ground_named_in_another_alphabet_counts_as_the_best_result() -> None:
+    ground = {
+        "class": "leisure",
+        "type": "pitch",
+        "name": "Δημοτικό Στάδιο Καλαμάτας",
+        "lat": "37.0271",
+        "lon": "22.12446",
+    }
+    stop = {"class": "highway", "type": "bus_stop", "name": "ΓΗΠΕΔΟ", "lat": "1", "lon": "2"}
+    query = "Δημοτικό Στάδιο Καλαμάτας"
+    assert geocode._ground_coords([ground, stop], query) == (37.0271, 22.12446)
+    assert geocode._ground_coords([stop, ground], query) is None

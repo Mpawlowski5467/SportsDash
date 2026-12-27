@@ -6455,10 +6455,18 @@ fixture. A nation nothing is known about has no home pin.
 
 Four of the seven were missing only because ESPN and TheSportsDB spell them
 differently ("Türkiye", "Turkey"). `stadiums._SEARCH_NAMES` says what to ask
-for; one club, Sønderjyske Fodbold, is in it too. Two stay without a pin: "Jordan" finds a Formula 1 team, and the United
-States' record names no stadium.
+for. Clubs need it too: ESPN's "KVC Westerlo" is "Westerlo" there,
+"Waasland-Beveren" "SK Beveren", "Athletico-PR" "Athletico Paranaense" and
+"Sønderjyske Fodbold" "Sonderjyske". Two nations stay without a pin: "Jordan"
+finds a Formula 1 team, and the United States' record names no stadium.
 
 ### Only a sports ground is an answer (`services/geocode.py`)
+
+A ground the map has only under another name is asked for by that one
+(`_MAP_NAMES`): IFK Norrköping's, which TheSportsDB calls by its newest
+sponsor, and Kalamata's, which the map has in Greek. The ground near Athens
+where Kalamata was a guest until January 2027 is left out on purpose: a pin is
+for good.
 
 The geocoder took Nominatim's first result whatever it was. "Falkirk
 Stadium" put the club on the site of a demolished ground 1.6 km from its

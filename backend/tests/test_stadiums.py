@@ -687,9 +687,10 @@ async def test_lookup_asks_under_the_name_tsdb_has(
     assert hit is not None and hit.venue == "Ember Park"
     assert stadiums.lookup_settled("Türkiye", sport="soccer")
     assert await stadiums.lookup_stadium("Cinder Foxes", sport="soccer") is None
-    # One club needs it too.
+    # Some clubs need it too.
     await stadiums.lookup_stadium("Sønderjyske Fodbold", sport="soccer")
-    assert asked == ["Turkey", "Cinder Foxes", "Sonderjyske"]
+    await stadiums.lookup_stadium("Athletico-PR", sport="soccer")
+    assert asked == ["Turkey", "Cinder Foxes", "Sonderjyske", "Athletico Paranaense"]
 
 
 async def test_matched_by_name_tells_a_club_from_its_namesakes(
