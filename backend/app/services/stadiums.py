@@ -52,14 +52,18 @@ logger = logging.getLogger(__name__)
 _SPORT_LABEL = tsdb_client.SPORT_LABEL
 
 # Teams the search does not find under ESPN's name -> the name that does find
-# them, asked 2026-12-26: four nations and a club.  (Jordan finds a Formula 1 team and the
-# United States a team without a stadium, under any name tried.)
+# them, asked 2026-12-26 and 27: four nations, then clubs.  (Jordan finds a
+# Formula 1 team and the United States a team without a stadium, under any
+# name tried.)
 _SEARCH_NAMES = {
     "bosnia-herzegovina": "Bosnia",
     "congo dr": "DR Congo",
     "czechia": "Czech Republic",
     "türkiye": "Turkey",
     "sønderjyske fodbold": "Sonderjyske",
+    "athletico-pr": "Athletico Paranaense",
+    "kvc westerlo": "Westerlo",
+    "waasland-beveren": "SK Beveren",
 }
 
 # Bump whenever the rule for accepting a search result changes.  The refresh

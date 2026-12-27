@@ -61,6 +61,17 @@ _GROUND_KINDS: dict[str, frozenset[str]] = {
     "highway": frozenset({"raceway"}),
 }
 
+# Grounds the map has only under another name -> that name, asked 2026-12-27.
+_MAP_NAMES = {
+    ground_name(theirs): on_the_map
+    for theirs, on_the_map in {
+        # IFK Norrköping's, by its sponsor of the season.
+        "Östgötaporten": "PlatinumCars Arena",
+        # Kalamata's, which the map has in Greek.
+        "Dimotiko Stadio Kalamatas": "Δημοτικό Στάδιο Καλαμάτας",
+    }.items()
+}
+
 # Nominatim allows at most one request per second; serialize calls and
 # enforce the minimum spacing so a batch refresh stays a good citizen.
 _MIN_INTERVAL = 1.0
@@ -158,10 +169,12 @@ async def geocode_venue(
     Stadium, Bill Nicholson Way, Tottenham, London", which Nominatim can't
     resolve, while the bare stadium name resolves fine) still lands on the
     map.  Returns the first variant that resolves, or ``None``.
-    ``countries`` limits every variant, as in :func:`geocode`.  Never raises
-    (``geocode`` is itself never-raise).
+    ``countries`` limits every variant, as in :func:`geocode`.  A ground the
+    map knows only by another name is asked for by that one
+    (:data:`_MAP_NAMES`).  Never raises (``geocode`` is itself never-raise).
     """
-    for variant in _venue_query_variants(venue or ""):
+    venue = _MAP_NAMES.get(ground_name(venue), venue or "")
+    for variant in _venue_query_variants(venue):
         coords = await geocode(variant, countries=countries)
         if coords is not None:
             return coords
