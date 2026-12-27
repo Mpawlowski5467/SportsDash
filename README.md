@@ -45,7 +45,11 @@ seconds in 1080p with sound.*
 | **Map** | **A stadium up close** |
 | ![Map — three live games with their scores, the other venues of the next three days, and the Bills' trip to Los Angeles](docs/screenshots/map.png) | ![Map — Madison Square Garden among 3D buildings, with the next games there](docs/screenshots/map-stadium.png) |
 
-![Box score — Argentina 3, Cape Verde 2 after extra time: the line score, every goal on a match clock, and the scorers with their minutes](docs/screenshots/box-score.png)
+| Box score | Team page |
+|---|---|
+| ![Box score — Manchester City 3, Liverpool 0, down the right side of the Calendar: the line score, every goal on a match clock with its scorer, and the leaders](docs/screenshots/box-score.png) | ![Team page — Manchester City's record and place, next match, fixtures and results, beside the league table](docs/screenshots/team-page.png) |
+
+![Setup — leagues by sport, with a running list of the teams and leagues picked so far](docs/screenshots/setup.png)
 
 ![Bracket — playoff series, round by round](docs/screenshots/bracket.png)
 
@@ -55,7 +59,7 @@ seconds in 1080p with sound.*
 spot colour.*
 
 The screenshots and the trailer show real data from one evening, Sunday,
-October 11, 2026, except the box score, a World Cup match from July 3.
+October 11, 2026.
 `frontend/scripts/capture-screenshots.mjs` regenerates the screenshots from a
 running app.
 
@@ -120,8 +124,8 @@ running app.
   Or switch to every stadium, tour your teams' grounds, or find the venue
   nearest you.
 - **Team & nation profiles** — click a team in a standings table, or **Team
-  page** on the Map, to open one page for it: next match, recent form,
-  fixtures, results, roster, news, and stadium.
+  page** on the Map, to open one page for it: its record and place, next
+  match, recent form, fixtures, results, squad, news, and stadium.
 - **Score line** — a band under the masthead that carries today's scores on
   every tab. It can be switched off in Settings.
 - **Notifications** — pushed to your own [ntfy](https://ntfy.sh) topic:
@@ -153,15 +157,17 @@ the panels and sheets that open over it.
 
 **Panels and sheets (click to open):**
 
-- **Box score** — click any game: line scores, top performers, win
-  probability and odds, key moments, and highlight clips where ESPN has them.
-  Soccer adds the goals on a match clock, with who scored and when.
+- **Box score** — click any game and it opens down the right side: line
+  scores, top performers, win probability and odds, key moments, team stats,
+  and highlight clips where ESPN has them. Soccer adds the goals on a match
+  clock, with who scored and when.
 - **Team / nation profile** — click a team in a League standings table, or
-  **Team page** on the Map, to open one page for it: next match, recent
-  form, fixtures, results, roster, news, and home stadium (with a
-  jump-to-Map button).
+  **Team page** on the Map, to open one page for it: record and place in
+  the table, next match, recent form, fixtures, results, squad, news, and
+  home stadium (with a jump-to-Map button).
 - **Setup wizard** — *Manage teams* (and the first-run screen): choose
-  leagues and teams, or **Follow all** a whole competition. *Manage teams*
+  leagues and teams, or **Follow all** a whole competition, with a running
+  list of your picks beside every step. *Manage teams*
   opens on what you already follow, and saving keeps everything you left
   selected, with its data.
 - **Settings** — the appearance (base, colours, and the favourite team the
@@ -424,7 +430,7 @@ monitor button in the masthead, next to Settings (remembered in
 - The active tab **auto-advances** through every view (~12s, with a visible
   "next in Ns" countdown). Any interaction pauses rotation, then it resumes.
 - After idle, a full-screen **idle clock overlay** appears with the local
-  time, date, and a compact "N live / N upcoming today" line. Any interaction
+  time, date, and how many of today's games are on and still to come. Any interaction
   dismisses it.
 - The layout is drawn for a 1440px-wide window and **grows with the screen**
   from there (up to 175%), so on a wall display it fills the panel instead
